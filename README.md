@@ -1,66 +1,50 @@
-# opp-scout backend
+# Scoutship
 
-Go + Postgres backend for opportunity scraping, matching, and alerting.
+Scoutship surfaces internship, job, and graduate-program opportunities that
+would otherwise arrive late, get missed, or go to the wrong audience —
+the problem of seeing a UK-only internship shared with a Nigeria-based
+candidate who needed something local, or hearing about a deadline after
+it's already passed.
 
-## Local setup
+Opportunity information circulates informally — Instagram posts and
+comments, LinkedIn shares, WhatsApp/Telegram forwards — faster than it
+circulates formally, and existing job boards don't capture that informal
+layer. Scoutship combines automated aggregation with a human layer to
+close that gap, rather than betting everything on scraping alone.
 
-1. Start Postgres:
-   ```
-   docker compose up -d
-   ```
+## How it works
 
-2. Install goose (migration tool) if you don't have it:
-   ```
-   go install github.com/pressly/goose/v3/cmd/goose@latest
-   ```
+Three sourcing layers run in parallel, because no single method captures
+everything:
 
-3. Run migrations:
-   ```
-   goose -dir internal/db/migrations postgres \
-     "postgres://oppscout:localdev@localhost:5432/oppscout?sslmode=disable" up
-   ```
+1. **Aggregator scraping** — pulls structured listings from Nigerian job
+   aggregators (starting with Jobberman via a paid Apify actor), which
+   already index most formal-sector employers, oil & gas majors and
+   airlines included.
+2. **Monitored channels** — a curated, fixed list of public Telegram
+   channels and high-signal social accounts that post opportunities
+   regularly, polled on a schedule rather than scraped open-endedly.
+3. **Crowd submission** — users forward or screenshot an opportunity they
+   personally saw (an Instagram post, say) and submit it directly; Gemini
+   vision extracts the structured details, and a human reviewer vets it
+   before it reaches anyone else. This is the layer that replaces what an
+   Instagram comment currently does, without depending on scraping a
+   platform that actively blocks it.
 
-4. Seed the sources table:
-   ```
-   psql postgres://oppscout:localdev@localhost:5432/oppscout -f internal/db/seed.sql
-   ```
+Matched opportunities reach users through saved searches and recurring
+email alerts.
 
-5. Copy env file and fill in real values:
-   ```
-   cp .env.example .env
-   ```
+## Status
 
-6. Install deps:
-   ```
-   go mod tidy
-   ```
+Early build. The database schema, authentication/role system, and
+scraping scaffold are in place; the submission, review, and alert-sending
+endpoints are still being implemented. See `docs/HANDLER_SPECS.md` for
+the current implementation contract.
 
-7. Run the API:
-   ```
-   go run ./cmd/api
-   ```
+## BackEndStack
 
-8. Run the worker (separate process, separate terminal):
-   ```
-   go run ./cmd/worker
-   ```
+Go (chi, pgx), Postgres, Gemini (vision/OCR), Apify (aggregator scraping).
 
-## What's wired vs. stubbed
+## FrontEndStack
 
-**Working:** Postgres schema, dedup via fingerprint hash + `ON CONFLICT DO NOTHING`,
-`/postings` search endpoint, cron-scheduled scrape job, saved-search-to-posting
-matching, alert enqueueing.
-
-**Stubbed, not wired:** The Jobberman scraper expects an Apify actor run URL —
-you still need to pick and pay for a specific actor and plug its token/URL
-into `.env`. The mailer in `cmd/worker/main.go` does not actually send email
-yet — `MarkSent` is called without a real `Mailer.Send` call, so alerts will
-be marked sent without being delivered until you wire Resend or SendGrid.
-
-## Next build steps, in order
-
-1. Pick + pay for a Jobberman Apify actor, confirm its real JSON shape
-   matches (or update) `internal/scrapers/jobberman/scraper.go`'s `apifyListing` struct
-2. Wire a real `Mailer` implementation and call it in the worker's `dispatchJob`
-3. Add `POST /saved-searches` and `POST /submissions` to the API
-4. Add a second scraper source (MyJobMag) once Jobberman is confirmed working end-to-end
+TBD
