@@ -38,8 +38,7 @@ email alerts.
 
 Early build. The database schema, authentication/role system, and
 scraping scaffold are in place; the submission, review, and alert-sending
-endpoints are still being implemented. See `docs/HANDLER_SPECS.md` for
-the current implementation contract.
+endpoints are still being implemented. 
 
 ## BackEndStack
 
