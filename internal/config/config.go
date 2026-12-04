@@ -3,11 +3,13 @@ package config
 import "github.com/kelseyhightower/envconfig"
 
 type Config struct {
-	DatabaseURL      string `envconfig:"DATABASE_URL" required:"true"`
-	ApifyToken       string `envconfig:"APIFY_TOKEN" required:"true"`
+	DatabaseURL       string `envconfig:"DATABASE_URL" required:"true"`
+	ApifyToken        string `envconfig:"APIFY_TOKEN" required:"true"`
 	JobbermanActorURL string `envconfig:"JOBBERMAN_ACTOR_URL" required:"true"`
-	MailAPIKey       string `envconfig:"MAIL_API_KEY" required:"true"`
-	MailFromAddress  string `envconfig:"MAIL_FROM_ADDRESS" default:"alerts@oppscout.ng"`
+	MailAPIKey        string `envconfig:"MAIL_API_KEY" required:"true"`
+	MailFromAddress   string `envconfig:"MAIL_FROM_ADDRESS" default:"alerts@scoutship.ng"`
+	JWTSecret         string `envconfig:"JWT_SECRET" required:"true"`
+	GeminiAPIKey      string `envconfig:"GEMINI_API_KEY" required:"true"`
 }
 
 func Load() (Config, error) {

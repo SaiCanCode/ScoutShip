@@ -5,16 +5,19 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/robfig/cron/v3"
 	"github.com/SaiCanCode/scoutship/internal/alerts"
 	"github.com/SaiCanCode/scoutship/internal/config"
 	"github.com/SaiCanCode/scoutship/internal/db"
 	"github.com/SaiCanCode/scoutship/internal/postings"
 	"github.com/SaiCanCode/scoutship/internal/scrapers/jobberman"
+	"github.com/joho/godotenv"
+	"github.com/robfig/cron/v3"
 )
 
 func main() {
 	ctx := context.Background()
+
+	_ = godotenv.Load() // see cmd/api/main.go — same reasoning
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -33,7 +36,7 @@ func main() {
 	jobbermanClient := jobberman.New(jobberman.Config{
 		ApifyActorRunURL: cfg.JobbermanActorURL,
 		ApifyToken:       cfg.ApifyToken,
-		SourceID:         1, // seeded source row for Jobberman â€” see seed.sql
+		SourceID:         1, // seeded source row for Jobberman — see internal/db/seed.sql
 	})
 
 	scrapeJob := func() {
@@ -85,17 +88,14 @@ func main() {
 	}
 
 	c := cron.New()
-	// Daily scrape â€” adjust to match your aggregator's own update frequency.
 	if _, err := c.AddFunc("0 6 * * *", scrapeJob); err != nil {
 		log.Fatalf("scheduling scrape job: %v", err)
 	}
-	// Dispatch runs more often than scrape so alerts go out promptly
-	// after a match is enqueued.
 	if _, err := c.AddFunc("*/30 * * * *", dispatchJob); err != nil {
 		log.Fatalf("scheduling dispatch job: %v", err)
 	}
 
 	log.Println("worker starting, cron scheduled")
 	c.Start()
-	select {} // block forever; cron runs in its own goroutines
+	select {}
 }
