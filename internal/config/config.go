@@ -1,0 +1,17 @@
+package config
+
+import "github.com/kelseyhightower/envconfig"
+
+type Config struct {
+	DatabaseURL      string `envconfig:"DATABASE_URL" required:"true"`
+	ApifyToken       string `envconfig:"APIFY_TOKEN" required:"true"`
+	JobbermanActorURL string `envconfig:"JOBBERMAN_ACTOR_URL" required:"true"`
+	MailAPIKey       string `envconfig:"MAIL_API_KEY" required:"true"`
+	MailFromAddress  string `envconfig:"MAIL_FROM_ADDRESS" default:"alerts@oppscout.ng"`
+}
+
+func Load() (Config, error) {
+	var c Config
+	err := envconfig.Process("", &c)
+	return c, err
+}
