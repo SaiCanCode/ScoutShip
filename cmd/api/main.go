@@ -3,29 +3,39 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/SaiCanCode/scoutship/internal/auth"
 	"github.com/SaiCanCode/scoutship/internal/config"
 	"github.com/SaiCanCode/scoutship/internal/db"
+	"github.com/SaiCanCode/scoutship/internal/feedback"
+	"github.com/SaiCanCode/scoutship/internal/interests"
 	"github.com/SaiCanCode/scoutship/internal/postings"
+	"github.com/SaiCanCode/scoutship/internal/submissions"
+	"github.com/SaiCanCode/scoutship/internal/vision"
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/cors"
+	"github.com/go-chi/httprate"
 	"github.com/joho/godotenv"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {
 	ctx := context.Background()
 
-	// Ignored deliberately: in production there's no .env file at all
-	// (real env vars are injected by the host/container), so a missing
-	// file here is expected, not a failure. config.Load() below still
-	// enforces that every required var is actually present.
 	_ = godotenv.Load()
 
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatalf("config: %v", err)
+	}
+
+	if !strings.HasPrefix(cfg.GeminiAPIKey, "AIza") {
+		log.Printf("WARN: GEMINI_API_KEY does not look like a Google AI Studio key (expected prefix 'AIza') — vision extraction will likely fail silently")
 	}
 
 	pool, err := db.New(ctx, cfg.DatabaseURL)
@@ -35,71 +45,120 @@ func main() {
 	defer pool.Close()
 
 	postingsRepo := postings.NewRepository(pool)
+	submissionsRepo := submissions.NewRepository(pool)
+	interestRepo := interests.NewRepository(pool)
+	feedbackRepo := feedback.NewRepository(pool)
+	visionClient := vision.NewClient(cfg.GeminiAPIKey)
 	authn := auth.NewAuthenticator(cfg.JWTSecret)
 
 	r := chi.NewRouter()
 
-	// --- Public: no auth ---
+	r.Use(cors.Handler(cors.Options{
+		AllowedOrigins:   []string{"http://localhost:*", "https://localhost:*"},
+		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type"},
+		AllowCredentials: true,
+	}))
+
 	r.Get("/health", func(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("ok"))
 	})
 
-	r.Get("/postings", func(w http.ResponseWriter, req *http.Request) {
-		q := req.URL.Query()
-		results, err := postingsRepo.Search(req.Context(), q.Get("role"), q.Get("location"), nil)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(results)
-	})
+	r.With(httprate.LimitByIP(100, 15*time.Minute)).Get("/postings", handleSearchPostings(postingsRepo))
+	r.Get("/postings/{id}", handleGetPosting(postingsRepo))
 
-	// TODO: r.Post("/auth/magic-link", requestMagicLink)
+	r.Post("/auth/login", handleLogin(pool, authn))
 
-	// --- Authenticated: any logged-in user ---
 	r.Group(func(r chi.Router) {
 		r.Use(authn.Middleware)
 
-		// TODO: r.Post("/saved-searches", createSavedSearch)
-		// TODO: r.Post("/submissions", createSubmission)
+		r.Get("/me", handleMe(interestRepo))
+		r.Patch("/me/interests", handleMeInterests(interestRepo))
 
-		// can_repost is a flag, not a role — gated separately, see
-		// internal/auth/middleware.go's RequireRepost doc comment.
-		r.With(auth.RequireRepost).Post("/postings/{id}/repost", func(w http.ResponseWriter, req *http.Request) {
-			// TODO: mark postings.reposted_by/reposted_at
-			w.WriteHeader(http.StatusNotImplemented)
-		})
+		r.With(httprate.LimitByIP(5, time.Hour)).Post("/submissions", handleSubmitSubmission(submissionsRepo, visionClient))
+
+		r.With(httprate.LimitByIP(20, time.Hour)).Post("/saved-searches", handleCreateSavedSearch(pool))
+		r.With(httprate.LimitByIP(60, time.Hour)).Get("/saved-searches", handleListSavedSearches(pool))
+		r.With(httprate.LimitByIP(20, time.Hour)).Patch("/saved-searches/{id}", handlePatchSavedSearch(pool))
+		r.With(httprate.LimitByIP(20, time.Hour)).Delete("/saved-searches/{id}", handleDeleteSavedSearch(pool))
+
+		r.With(auth.RequireRepost).Post("/postings/{id}/repost", handleRepost(postingsRepo))
+
+		r.With(httprate.LimitByIP(10, 24*time.Hour)).Post("/feedback", handleCreateFeedback(feedbackRepo))
 	})
 
-	// --- Reviewer or admin ---
 	r.Group(func(r chi.Router) {
 		r.Use(authn.Middleware, auth.RequireRole(auth.RoleReviewer, auth.RoleAdmin))
 
-		r.Get("/admin/submissions", func(w http.ResponseWriter, req *http.Request) {
-			// TODO: list pending_review submissions
-			w.WriteHeader(http.StatusNotImplemented)
-		})
-		r.Post("/admin/submissions/{id}/approve", func(w http.ResponseWriter, req *http.Request) {
-			// TODO: set reviewed_by/reviewed_at, status=approved, create postings row
-			w.WriteHeader(http.StatusNotImplemented)
-		})
-		r.Post("/admin/submissions/{id}/reject", func(w http.ResponseWriter, req *http.Request) {
-			// TODO: set reviewed_by/reviewed_at, status=rejected
-			w.WriteHeader(http.StatusNotImplemented)
-		})
+		r.Get("/admin/submissions", handleListPendingSubmissions(submissionsRepo))
+		r.Post("/admin/submissions/{id}/approve", handleApproveSubmission(submissionsRepo, postingsRepo))
+		r.Post("/admin/submissions/{id}/reject", handleRejectSubmission(submissionsRepo))
+
+		r.Get("/admin/feedback", handleListFeedback(feedbackRepo))
 	})
 
-	// --- Admin only ---
 	r.Group(func(r chi.Router) {
 		r.Use(authn.Middleware, auth.RequireRole(auth.RoleAdmin))
 
-		// TODO: r.Post("/admin/sources", createSource)
-		// TODO: r.Patch("/admin/users/{id}/role", updateUserRole)
+		r.Post("/admin/sources", handleCreateSource(pool))
+		r.Patch("/admin/users/{id}/role", handleUpdateUserRole(pool))
 	})
 
 	addr := ":8080"
 	log.Printf("api listening on %s", addr)
 	log.Fatal(http.ListenAndServe(addr, r))
+}
+
+func userRateLimit(limit int, interval time.Duration) func(http.Handler) http.Handler {
+	return httprate.LimitBy(limit, interval, func(r *http.Request) (string, error) {
+		var key string
+		if uid, ok := auth.UserIDFromContext(r.Context()); ok {
+			key = fmt.Sprintf("user:%d", uid)
+		} else {
+			key = "anonymous"
+		}
+		return key, nil
+	})
+}
+
+func handleLogin(pool *pgxpool.Pool, authn *auth.Authenticator) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		var body struct {
+			Email string `json:"email"`
+		}
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+			http.Error(w, "invalid JSON body", http.StatusBadRequest)
+			return
+		}
+
+		email := strings.TrimSpace(body.Email)
+		if email == "" || !strings.Contains(email, "@") {
+			http.Error(w, "valid email required", http.StatusBadRequest)
+			return
+		}
+
+		var id int64
+		var role auth.Role
+		var canRepost bool
+		err := pool.QueryRow(req.Context(), `
+			INSERT INTO users (email, role, can_repost)
+			VALUES ($1, 'user', FALSE)
+			ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email
+			RETURNING id, role, can_repost
+		`, email).Scan(&id, &role, &canRepost)
+		if err != nil {
+			log.Printf("login: insert/select user: %v", err)
+			http.Error(w, "could not create account", http.StatusInternalServerError)
+			return
+		}
+
+		tokenStr, err := authn.IssueToken(id, role, canRepost, time.Hour*24)
+		if err != nil {
+			http.Error(w, "could not issue session", http.StatusInternalServerError)
+			return
+		}
+
+		writeJSON(w, http.StatusOK, map[string]string{"token": tokenStr})
+	}
 }

@@ -49,12 +49,12 @@ func (r *Repository) EnqueueMatches(ctx context.Context) (int64, error) {
 
 // DueAlert is one row ready to be emailed.
 type DueAlert struct {
-	AlertID     int64
-	UserEmail   string
+	AlertID      int64
+	UserEmail    string
 	PostingTitle string
-	CompanyName string
-	Location    string
-	ExternalRef string
+	CompanyName  string
+	Location     string
+	ExternalRef  string
 }
 
 func (r *Repository) FetchDue(ctx context.Context, limit int) ([]DueAlert, error) {

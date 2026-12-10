@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -87,4 +88,21 @@ func writeUnauthorized(w http.ResponseWriter, msg string) {
 
 func writeForbidden(w http.ResponseWriter, msg string) {
 	http.Error(w, msg, http.StatusForbidden)
+}
+
+// IssueToken signs a new session token for the given identity, valid for
+// ttl. Keep ttl short (e.g. 1 hour) — role changes don't take effect until
+// a token expires.
+func (a *Authenticator) IssueToken(userID int64, role Role, canRepost bool, ttl time.Duration) (string, error) {
+	claims := Claims{
+		UserID:    userID,
+		Role:      role,
+		CanRepost: canRepost,
+		RegisteredClaims: jwt.RegisteredClaims{
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(ttl)),
+			IssuedAt:  jwt.NewNumericDate(time.Now()),
+		},
+	}
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	return token.SignedString(a.secret)
 }

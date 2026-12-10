@@ -31,3 +31,14 @@ func CanRepostFromContext(ctx context.Context) (bool, bool) {
 	v, ok := ctx.Value(keyCanRepost).(bool)
 	return v, ok
 }
+
+// WithTestIdentity injects auth claims into a context for integration tests.
+// It is not used by production code paths (the JWT middleware sets identity
+// from verified tokens), but it lets handlers be tested directly without
+// constructing a valid JWT.
+func WithTestIdentity(ctx context.Context, userID int64, role Role, canRepost bool) context.Context {
+	ctx = context.WithValue(ctx, keyUserID, userID)
+	ctx = context.WithValue(ctx, keyRole, role)
+	ctx = context.WithValue(ctx, keyCanRepost, canRepost)
+	return ctx
+}

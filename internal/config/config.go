@@ -10,6 +10,7 @@ type Config struct {
 	MailFromAddress   string `envconfig:"MAIL_FROM_ADDRESS" default:"alerts@scoutship.ng"`
 	JWTSecret         string `envconfig:"JWT_SECRET" required:"true"`
 	GeminiAPIKey      string `envconfig:"GEMINI_API_KEY" required:"true"`
+	AppBaseURL        string `envconfig:"APP_BASE_URL" default:"http://localhost:8080"`
 }
 
 func Load() (Config, error) {

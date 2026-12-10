@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 
 	"github.com/SaiCanCode/scoutship/internal/alerts"
 	"github.com/SaiCanCode/scoutship/internal/config"
@@ -22,6 +23,10 @@ func main() {
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatalf("config: %v", err)
+	}
+
+	if !strings.HasPrefix(cfg.GeminiAPIKey, "AIza") {
+		log.Printf("WARN: GEMINI_API_KEY does not look like a Google AI Studio key (expected prefix 'AIza') — vision extraction will likely fail silently")
 	}
 
 	pool, err := db.New(ctx, cfg.DatabaseURL)

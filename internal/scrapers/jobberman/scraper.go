@@ -7,8 +7,6 @@ package jobberman
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -32,6 +30,7 @@ type apifyListing struct {
 	URL         string `json:"url"`
 	PostedDate  string `json:"postedDate"`
 	Deadline    string `json:"deadline"`
+	Category    string `json:"category"`
 }
 
 type Client struct {
@@ -78,19 +77,65 @@ func normalize(item apifyListing, sourceID int64) postings.Posting {
 		Title:        strings.TrimSpace(item.Title),
 		CompanyName:  strings.TrimSpace(item.Company),
 		Location:     strings.TrimSpace(item.Location),
-		Description:  item.Description,
+		Description:  &item.Description,
 		ReviewStatus: postings.StatusAutoApproved,
+		Field:        mapJobbermanCategory(item.Category),
 	}
-	p.Fingerprint = fingerprint(p.CompanyName, p.Title, p.Location)
+	p.Fingerprint = postings.Fingerprint(p.CompanyName, p.Title, p.Location)
 	return p
 }
 
-// fingerprint is the dedup key discussed earlier â€” normalized so the
-// same job from different sources (or re-scraped later) collapses to
-// one row via the DB's UNIQUE constraint + ON CONFLICT DO NOTHING.
-func fingerprint(company, title, location string) string {
-	key := strings.ToLower(strings.Join([]string{company, title, location}, "|"))
-	key = strings.Join(strings.Fields(key), " ") // collapse whitespace
-	sum := sha256.Sum256([]byte(key))
-	return hex.EncodeToString(sum[:])
+// mapJobbermanCategory maps Jobberman's own job-function category labels
+// to the nearest taxonomy.Fields value. Best-effort: returns nil rather than
+// guessing when no category maps cleanly — a wrong guess actively misleads
+// someone's feed, a null at least doesn't.
+func mapJobbermanCategory(category string) *string {
+	c := strings.TrimSpace(strings.ToLower(category))
+	mapping := map[string]string{
+		// Software engineering / IT
+		"software engineering":   "software_engineering",
+		"software development":   "software_engineering",
+		"it":                     "software_engineering",
+		"information technology": "software_engineering",
+		"engineering":            "software_engineering",
+		"developer":              "software_engineering",
+		"programming":            "software_engineering",
+		// Mobile development
+		"mobile development": "mobile_development",
+		"mobile":             "mobile_development",
+		// Data / AI
+		"data":                    "data_ai",
+		"data science":            "data_ai",
+		"data analysis":           "data_ai",
+		"artificial intelligence": "data_ai",
+		"ai":                      "data_ai",
+		"machine learning":        "data_ai",
+		// Agriculture
+		"agriculture": "agriculture",
+		"farming":     "agriculture",
+		"agronomy":    "agriculture",
+		// Oil & gas
+		"oil & gas":   "oil_gas",
+		"oil and gas": "oil_gas",
+		"petroleum":   "oil_gas",
+		"energy":      "oil_gas",
+		// Finance
+		"finance":    "finance",
+		"accounting": "finance",
+		"banking":    "finance",
+		"insurance":  "finance",
+		// Marketing
+		"marketing":        "marketing",
+		"advertising":      "marketing",
+		"communications":   "marketing",
+		"public relations": "marketing",
+		// Other / catch-all
+		"other":         "other",
+		"miscellaneous": "other",
+	}
+	if v, ok := mapping[c]; ok {
+		return &v
+	}
+	// No clean mapping — leave null rather than guess wrong.
+	return nil
 }
