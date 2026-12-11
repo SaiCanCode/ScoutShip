@@ -34,8 +34,12 @@ func main() {
 		log.Fatalf("config: %v", err)
 	}
 
-	if !strings.HasPrefix(cfg.GeminiAPIKey, "AIza") {
-		log.Printf("WARN: GEMINI_API_KEY does not look like a Google AI Studio key (expected prefix 'AIza') — vision extraction will likely fail silently")
+	// Format-agnostic sanity check: Google migrated API keys off the old
+	// "AIza" prefix (new keys look like "AQ.Ab8…"), so a prefix allowlist
+	// would produce false warnings. Only flag a missing/blank key — the
+	// definitive validity test is whether a vision call succeeds.
+	if strings.TrimSpace(cfg.GeminiAPIKey) == "" {
+		log.Printf("WARN: GEMINI_API_KEY is empty — vision extraction will fail silently")
 	}
 
 	pool, err := db.New(ctx, cfg.DatabaseURL)
@@ -103,6 +107,8 @@ func main() {
 
 		r.Post("/admin/sources", handleCreateSource(pool))
 		r.Patch("/admin/users/{id}/role", handleUpdateUserRole(pool))
+		r.Delete("/admin/users/{id}", handleDeleteUser(pool))
+		r.Get("/admin/users", handleListUsers(pool))
 	})
 
 	addr := ":8080"

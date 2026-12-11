@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:scoutship/submit/data/submit_handler.dart';
@@ -7,7 +6,7 @@ class SubmitViewModel extends ChangeNotifier {
   final SubmitHandler _submit;
   String _text = '';
   String _note = '';
-  File? _image;
+  XFile? _image;
   bool _loading = false;
   String? _error;
   int? _submissionId;
@@ -16,7 +15,7 @@ class SubmitViewModel extends ChangeNotifier {
 
   String get text => _text;
   String get note => _note;
-  File? get image => _image;
+  XFile? get image => _image;
   bool get loading => _loading;
   String? get error => _error;
   int? get submissionId => _submissionId;
@@ -37,14 +36,14 @@ class SubmitViewModel extends ChangeNotifier {
     final picker = ImagePicker();
     final picked = await picker.pickImage(source: ImageSource.gallery);
     if (picked != null) {
-      _image = File(picked.path);
+      _image = picked;
       _error = null;
       notifyListeners();
     }
   }
 
   Future<void> submit() async {
-    if ((_text.isEmpty) && (_image == null)) {
+    if (_text.isEmpty && _image == null) {
       _error = 'Enter text or select an image';
       notifyListeners();
       return;
@@ -54,7 +53,25 @@ class SubmitViewModel extends ChangeNotifier {
     notifyListeners();
 
     try {
-      _submissionId = await _submit.submit(text: _text, image: _image, note: _note.isNotEmpty ? _note : null);
+      // Read raw bytes from the picked file — works on web (blob) and
+      // native (file) alike, so the handler never needs dart:io.
+      List<int>? imageBytes;
+      String? imageFilename;
+      if (_image != null) {
+        imageBytes = await _image!.readAsBytes();
+        imageFilename = _image!.name;
+      }
+
+      _submissionId = await _submit.submit(
+        text: _text.isEmpty ? null : _text,
+        imageBytes: imageBytes,
+        imageFilename: imageFilename,
+        note: _note.isNotEmpty ? _note : null,
+      );
+    } on DuplicateSubmissionException {
+      _error =
+          'This screenshot has already been submitted. Try a different one, '
+          'or add the details as text instead.';
     } catch (e) {
       _error = e.toString();
     } finally {

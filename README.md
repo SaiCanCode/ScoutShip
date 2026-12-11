@@ -123,7 +123,7 @@ files change.
 |---|---|---|
 | `DATABASE_URL` | ✅ | Postgres connection string |
 | `JWT_SECRET` | ✅ | Session token signing |
-| `GEMINI_API_KEY` | ✅ | Vision extraction (`AIza…` prefix expected) |
+| `GEMINI_API_KEY` | ✅ | Vision extraction (works with both legacy `AIza…` and new-format keys) |
 | `APIFY_TOKEN` | Phase 2 | Jobberman scraping |
 | `JOBBERMAN_ACTOR_URL` | Phase 2 | Apify actor run-sync endpoint |
 | `MAIL_API_KEY` | Phase 1 | Resend API key |
@@ -252,5 +252,5 @@ Detailed plans and status: [`docs/BACKEND_STATUS_UPDATE.md`](docs/BACKEND_STATUS
 - **Ingestion has never run** — `APIFY_TOKEN` / `JOBBERMAN_ACTOR_URL` are unset, so the postings table is empty. Browse will show its empty state until Phase 2 lands.
 - **Email alerts are not implemented** — the worker marks alert rows without sending (fixed in Phase 0), and no mail provider is wired (Phase 1).
 - **`POST /auth/login` is not rate-limited** — recommended before enabling production email.
-- **`POST /submissions` image upload is desktop/mobile only** — Flutter web cannot use `dart:io File`; text-only submissions work everywhere.
+- **`POST /submissions` image upload** — works on all platforms (web reads the image as bytes via `XFile.readAsBytes()`).
 >>>>>>> b53d923 (feat: Add backend completion spec endpoints + Flutter app (interests, browse, alerts, feedback))

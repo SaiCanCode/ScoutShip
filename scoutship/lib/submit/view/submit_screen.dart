@@ -259,7 +259,7 @@ class _SubmitScreenState extends State<SubmitScreen> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    vm.image!.path.split(RegExp(r'[\\/]')).last,
+                    vm.image!.name,
                     style: const TextStyle(
                       fontSize: 14,
                       color: AppTheme.textPrimary,
