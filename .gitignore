@@ -6,4 +6,4 @@ vendor/
 # Uploaded submission screenshots (user data, never commit)
 uploads/
 docs /
-/secrets/*
+/secrets/*internal/db/
