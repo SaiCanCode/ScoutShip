@@ -8,10 +8,6 @@ class AlertsViewModel extends ChangeNotifier {
   String? _error;
   List<SavedSearch> _savedSearches = [];
   int? _savedSearchId;
-  bool _editMode = false;
-  int? _editingId;
-  String _editRoleQuery = '';
-  String _editLocationQuery = '';
 
   AlertsViewModel(this._alerts);
 
@@ -19,13 +15,6 @@ class AlertsViewModel extends ChangeNotifier {
   String? get error => _error;
   List<SavedSearch> get savedSearches => _savedSearches;
   int? get savedSearchId => _savedSearchId;
-  bool get editMode => _editMode;
-  int? get editingId => _editingId;
-  String get editRoleQuery => _editRoleQuery;
-  String get editLocationQuery => _editLocationQuery;
-
-  void setRoleQuery(String v) => _editRoleQuery = v;
-  void setLocationQuery(String v) => _editLocationQuery = v;
 
   Future<void> load() async {
     _loading = true;
@@ -35,16 +24,21 @@ class AlertsViewModel extends ChangeNotifier {
     try {
       _savedSearches = await _alerts.list();
     } catch (e) {
-      _error = e.toString();
+      _error = 'We could not load your alerts. Check your connection and try again.';
     } finally {
       _loading = false;
       notifyListeners();
     }
   }
 
-  Future<void> create({
-    required String roleQuery,
-    required String locationQuery,
+  /// Creates a saved alert from a field, type and location.
+  ///
+  /// Returns true when the alert was created; false leaves [error] set so
+  /// the screen can show it inline.
+  Future<bool> create({
+    String? field,
+    String? opportunityType,
+    String? locationQuery,
   }) async {
     _loading = true;
     _error = null;
@@ -52,71 +46,60 @@ class AlertsViewModel extends ChangeNotifier {
 
     try {
       _savedSearchId = await _alerts.create(
-        roleQuery: roleQuery.isEmpty ? null : roleQuery,
-        locationQuery: locationQuery.isEmpty ? null : locationQuery,
+        field: field,
+        opportunityType: opportunityType,
+        locationQuery: locationQuery,
       );
       await load();
-    } catch (e) {
-      _error = e.toString();
+      return _error == null;
+    } catch (_) {
+      _error = 'We could not save that alert. Try again in a moment.';
+      return false;
     } finally {
       _loading = false;
       notifyListeners();
     }
   }
 
-  void startEdit(SavedSearch search) {
-    _editingId = search.id;
-    _editRoleQuery = search.roleQuery ?? '';
-    _editLocationQuery = search.locationQuery ?? '';
-    _editMode = true;
-    _error = null;
-    notifyListeners();
-  }
-
-  void cancelEdit() {
-    _editingId = null;
-    _editRoleQuery = '';
-    _editLocationQuery = '';
-    _editMode = false;
-    notifyListeners();
-  }
-
-  Future<void> saveEdit() async {
-    if (_editingId == null) return;
-
-    _loading = true;
-    _error = null;
-    notifyListeners();
-
+  /// Pauses or resumes an alert by toggling its active flag.
+  Future<bool> setPaused(SavedSearch search, bool paused) async {
     try {
       await _alerts.patch(
-        id: _editingId!,
-        roleQuery: _editRoleQuery.isEmpty ? null : _editRoleQuery,
-        locationQuery: _editLocationQuery.isEmpty ? null : _editLocationQuery,
+        id: search.id,
+        frequency: paused ? 'paused' : 'daily',
       );
-      cancelEdit();
       await load();
-    } catch (e) {
-      _error = e.toString();
-    } finally {
-      _loading = false;
+      return true;
+    } catch (_) {
+      _error = 'We could not update that alert. Try again in a moment.';
       notifyListeners();
+      return false;
     }
   }
 
-  Future<void> delete(int id) async {
-    _loading = true;
-    _error = null;
-    notifyListeners();
-
+  Future<bool> delete(int id) async {
     try {
       await _alerts.delete(id);
       await load();
-    } catch (e) {
-      _error = e.toString();
-    } finally {
-      _loading = false;
+      return true;
+    } catch (_) {
+      _error = 'We could not delete that alert. Try again in a moment.';
       notifyListeners();
+      return false;
+    }
+  }
+
+  /// Brings a deleted alert back. Used by the Undo action in the delete
+  /// toast.
+  Future<bool> restore(int id) async {
+    try {
+      await _alerts.restore(id);
+      await load();
+      return true;
+    } catch (_) {
+      _error = 'We could not restore that alert. Try again in a moment.';
+      notifyListeners();
+      return false;
     }
   }
 }

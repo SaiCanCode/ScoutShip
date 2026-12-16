@@ -24,7 +24,8 @@ class LoginViewModel extends ChangeNotifier {
   /// Errors are written to [error] so the screen can display them.
   Future<bool> login() async {
     if (!_isValidEmail(_email)) {
-      _error = 'Please enter a valid email address (e.g., you@example.com).';
+      // The wording names the fix, as the specification requires.
+      _error = 'Enter a valid email, like you@example.com.';
       notifyListeners();
       return false;
     }
@@ -39,12 +40,14 @@ class LoginViewModel extends ChangeNotifier {
     } on DioException catch (e) {
       final status = e.response?.statusCode;
       if (status != null) {
-        _error = 'Login failed (server returned $status).';
+        // The status code is never shown — the person only needs to know
+        // that it did not work and what to do next.
+        _error = 'We could not sign you in. Try again in a moment.';
       } else if (e.type == DioExceptionType.connectionError ||
           e.type == DioExceptionType.connectionTimeout) {
-        _error = 'Cannot reach the server: network error.';
+        _error = 'Cannot reach the server. Check your connection and try again.';
       } else {
-        _error = 'Network error: ${e.type.name}.';
+        _error = 'Something went wrong. Please try again.';
       }
     } catch (_) {
       _error = 'Something went wrong. Please try again.';

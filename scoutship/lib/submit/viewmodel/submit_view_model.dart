@@ -10,6 +10,7 @@ class SubmitViewModel extends ChangeNotifier {
   bool _loading = false;
   String? _error;
   int? _submissionId;
+  bool _submitted = false;
 
   SubmitViewModel(this._submit);
 
@@ -19,6 +20,11 @@ class SubmitViewModel extends ChangeNotifier {
   bool get loading => _loading;
   String? get error => _error;
   int? get submissionId => _submissionId;
+
+  /// True once the current submission has been accepted by the API. The
+  /// screen swaps to a success state so the user cannot accidentally
+  /// re-submit (which would only come back as a duplicate).
+  bool get submitted => _submitted;
 
   void setText(String value) {
     _text = value;
@@ -50,6 +56,8 @@ class SubmitViewModel extends ChangeNotifier {
     }
     _loading = true;
     _error = null;
+    _submitted = false;
+    _submissionId = null;
     notifyListeners();
 
     try {
@@ -68,15 +76,30 @@ class SubmitViewModel extends ChangeNotifier {
         imageFilename: imageFilename,
         note: _note.isNotEmpty ? _note : null,
       );
-    } on DuplicateSubmissionException {
-      _error =
-          'This screenshot has already been submitted. Try a different one, '
-          'or add the details as text instead.';
+      _submitted = true;
+    } on DuplicateSubmissionException catch (e) {
+      _error = e.existingId == null
+          ? 'This screenshot has already been submitted. Try a different one, '
+              'or add the details as text instead.'
+          : 'This screenshot was already submitted as reference #${e.existingId}. '
+              'A reviewer is already looking at it.';
     } catch (e) {
       _error = e.toString();
     } finally {
       _loading = false;
       notifyListeners();
     }
+  }
+
+  /// Clears the form after a successful submission so the user can submit
+  /// another opportunity.
+  void startAnother() {
+    _text = '';
+    _note = '';
+    _image = null;
+    _error = null;
+    _submissionId = null;
+    _submitted = false;
+    notifyListeners();
   }
 }

@@ -5,5 +5,13 @@ vendor/
 
 # Uploaded submission screenshots (user data, never commit)
 uploads/
-docs /
-/secrets/*internal/db/
+docs/
+tests/
+# docs/ and assets/ used to be ignored here. That silently excluded the
+# bundled fonts (the app renders with fallback glyphs without them) and every
+# report written after the initial commit. They are project content, not build
+# output, so only build output and secrets are ignored below.
+
+# Local secrets (never commit) — but keep the generator utility itself
+/secrets/*
+!/secrets/*.go

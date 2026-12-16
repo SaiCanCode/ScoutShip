@@ -38,4 +38,9 @@ type Submission struct {
 	// Note is the submitter's own note, stored separately from raw_text
 	// and surfaced to reviewers alongside it (migration 0016).
 	Note *string
+	// SubmittedByEmail is the submitter's address, joined in from the
+	// users table by ListPending. It is nil for an anonymous submission
+	// and is only populated by the review-queue query — the other
+	// queries do not join users.
+	SubmittedByEmail *string
 }

@@ -1,8 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:scoutship/core/breakpoints/scout_breakpoints.dart';
 import 'package:scoutship/core/theme/app_theme.dart';
 import 'package:scoutship/core/widgets/widgets.dart';
 import 'package:scoutship/submit/viewmodel/submit_view_model.dart';
 
+/// Submit (specification section 7.3).
+///
+/// Two columns on wide screens: the form (1.2 parts) and the "What happens
+/// next" panel (1 part), with a 20 px gap. On phones the form comes first
+/// and the panel follows underneath.
 class SubmitScreen extends StatefulWidget {
   final SubmitViewModel viewModel;
   final int currentIndex;
@@ -30,74 +37,322 @@ class _SubmitScreenState extends State<SubmitScreen> {
     super.dispose();
   }
 
+  bool get _hasContent =>
+      _textController.text.trim().isNotEmpty || widget.viewModel.image != null;
+
+  Future<void> _submit() async {
+    await widget.viewModel.submit();
+    if (!mounted) return;
+    if (widget.viewModel.submitted) {
+      final id = widget.viewModel.submissionId;
+      showScoutToast(
+        context,
+        'Reference #$id is with a reviewer.',
+        title: 'Submission received',
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 960),
-        child: ListenableBuilder(
-          listenable: widget.viewModel,
-          builder: (context, _) {
-            final vm = widget.viewModel;
-            return LayoutBuilder(
-              builder: (context, constraints) {
-                final isWide = constraints.maxWidth >= 720;
-                if (isWide) {
-                  return Padding(
-                    padding: const EdgeInsets.all(32),
-                    child: _buildWide(vm),
+    final theme = Theme.of(context);
+    final vm = widget.viewModel;
+
+    return ListenableBuilder(
+      listenable: vm,
+      builder: (context, _) {
+        if (vm.submitted) {
+          return ResponsivePage(
+            maxWidth: 520,
+            child: _successView(theme, vm),
+          );
+        }
+
+        return ResponsivePage(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              PageHeader(
+                title: 'Submit',
+                subtitle:
+                    'Saw something worth sharing? Add a description, a screenshot, or both.',
+              ),
+              const SizedBox(height: AppSpace.s24),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  // The two-column split needs room for both panels. Below
+                  // 760 px of content width the form stacks above the
+                  // "What happens next" panel.
+                  final twoColumns = constraints.maxWidth >= 760;
+                  final form = _formCard(theme, vm);
+                  final panel = _nextStepsCard(theme);
+
+                  if (!twoColumns) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        form,
+                        const SizedBox(height: AppSpace.s20),
+                        panel,
+                      ],
+                    );
+                  }
+
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(flex: 6, child: form),
+                      const SizedBox(width: AppSpace.s20),
+                      Expanded(flex: 5, child: panel),
+                    ],
                   );
-                }
-                return SingleChildScrollView(
-                  padding: const EdgeInsets.all(24),
-                  child: _buildNarrow(vm),
-                );
-              },
-            );
-          },
-        ),
+                },
+              ),
+              const SizedBox(height: AppSpace.s32),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  // ---------- Form card ----------
+
+  Widget _formCard(ThemeData theme, SubmitViewModel vm) {
+    return AppCard(
+      padding: const EdgeInsets.all(AppSpace.s20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // 1. Description.
+          ScoutField(
+            label: 'What did you see?',
+            hint: 'Role, company, deadline, where to apply…',
+            controller: _textController,
+            onChanged: vm.setText,
+            maxLines: 6,
+            minLines: 4,
+            textInputAction: TextInputAction.newline,
+            helper:
+                'Text alone is fine, and often faster than a blurry screenshot.',
+          ),
+          const SizedBox(height: AppSpace.s20),
+
+          // 2. Screenshot.
+          Row(
+            children: [
+              Text(
+                'Screenshot',
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+              const SizedBox(width: AppSpace.s6),
+              Text(
+                '(optional)',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: AppTheme.textMuted,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpace.s8),
+          _screenshotArea(theme, vm),
+          const SizedBox(height: AppSpace.s20),
+
+          // 3. Note for the reviewer.
+          ScoutField(
+            label: 'Note for the reviewer',
+            hint: 'Optional',
+            controller: _noteController,
+            onChanged: vm.setNote,
+          ),
+
+          if (vm.error != null) ...[
+            const SizedBox(height: AppSpace.s16),
+            InlineBanner(
+              kind: InlineBannerKind.error,
+              title: 'Could not submit',
+              message: vm.error!,
+            ),
+          ],
+
+          const SizedBox(height: AppSpace.s20),
+
+          // 4. Primary full-width button.
+          ScoutButton(
+            label: vm.loading ? 'Submitting…' : 'Submit for review',
+            expand: true,
+            loading: vm.loading,
+            onPressed: _hasContent && !vm.loading ? _submit : null,
+          ),
+        ],
       ),
     );
   }
 
-  // ---------- Shared pieces ----------
+  /// The upload row is one control, not a frame wrapped around a button:
+  /// tapping anywhere chooses (or replaces) the image. A 1.5 px dashed
+  /// border, radius 12 and 14 px padding when empty; solid green once a
+  /// file is chosen. No inner button, because two tap targets for one
+  /// action is the thing the specification forbids everywhere else.
+  Widget _screenshotArea(ThemeData theme, SubmitViewModel vm) {
+    final chosen = vm.image != null;
+    final fileName = vm.image?.name ?? '';
+    final VoidCallback? onTap = vm.loading ? null : vm.pickImage;
 
-  Widget _header() {
+    final content = ConstrainedBox(
+      // 60 px total: 14 px padding either side plus a 32 px content band.
+      constraints: const BoxConstraints(minHeight: 60),
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpace.s14),
+        child: Row(
+          children: [
+            Icon(
+              chosen ? Icons.check_circle : Icons.cloud_upload_outlined,
+              color: chosen ? AppTheme.success : AppTheme.textMuted,
+              size: 20,
+            ),
+            const SizedBox(width: AppSpace.s10),
+            Expanded(
+              child: Text(
+                chosen ? fileName : 'Choose an image, PNG or JPG up to 5 MB',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: chosen ? AppTheme.success : AppTheme.textSecondary,
+                  fontWeight: chosen ? FontWeight.w600 : FontWeight.w500,
+                ),
+              ),
+            ),
+            // The empty state keeps its full sentence; only a chosen file
+            // needs the "Replace" hint, because the filename alone does not
+            // say the row can be tapped again.
+            if (chosen) ...[
+              const SizedBox(width: AppSpace.s8),
+              Text(
+                'Replace',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: AppTheme.success,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+
+    final tappable = Material(
+      color: chosen ? AppTheme.successSurface : AppTheme.surface,
+      borderRadius: BorderRadius.circular(AppRadius.control),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        hoverColor: AppTheme.primaryLight,
+        focusColor: AppTheme.primaryLight,
+        child: content,
+      ),
+    );
+
+    final bordered = chosen
+        ? DecoratedBox(
+            position: DecorationPosition.foreground,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppRadius.control),
+              border: Border.all(color: AppTheme.success, width: 1.5),
+            ),
+            child: tappable,
+          )
+        : DashedBorderBox(
+            color: AppTheme.border,
+            radius: AppRadius.control,
+            strokeWidth: 1.5,
+            child: tappable,
+          );
+
+    // One announcement for one control. Without excludeSemantics the icon,
+    // the label and the hint are read as three separate nodes, and the
+    // onTap here also lets a screen reader activate the row.
+    return Semantics(
+      button: true,
+      excludeSemantics: true,
+      label: chosen
+          ? '$fileName selected. Activate to replace the image.'
+          : 'Choose an image, PNG or JPG up to 5 MB',
+      onTap: onTap,
+      child: bordered,
+    );
+  }
+
+  // ---------- "What happens next" card ----------
+
+  Widget _nextStepsCard(ThemeData theme) {
+    return AppCard(
+      padding: const EdgeInsets.all(AppSpace.s20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'What happens next',
+            style: theme.textTheme.headlineSmall,
+          ),
+          const SizedBox(height: AppSpace.s16),
+          _step(theme, 1, 'Reviewer checks it', 'A person verifies the details.'),
+          const SizedBox(height: AppSpace.s16),
+          _step(theme, 2, 'It goes live', 'Approved posts appear in Browse.'),
+          const SizedBox(height: AppSpace.s16),
+          _step(
+            theme,
+            3,
+            'Alerts fire',
+            'Matching saved searches get an email.',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _step(ThemeData theme, int number, String title, String desc) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Container(
-          width: 48,
-          height: 48,
-          decoration: BoxDecoration(
-            color: AppTheme.primary,
-            borderRadius: BorderRadius.circular(12),
+          width: 32,
+          height: 32,
+          decoration: const BoxDecoration(
+            color: AppTheme.primaryLight,
+            shape: BoxShape.circle,
           ),
-          child: const Icon(
-            Icons.add_circle_outline,
-            color: Colors.white,
-            size: 24,
+          alignment: Alignment.center,
+          child: Text(
+            '$number',
+            style: theme.textTheme.labelLarge?.copyWith(
+              fontFamily: AppTheme.headingFontFamily,
+              color: AppTheme.primaryOnLight,
+              fontWeight: FontWeight.w700,
+              height: 1,
+            ),
           ),
         ),
-        const SizedBox(width: 16),
-        const Expanded(
+        const SizedBox(width: AppSpace.s12),
+        Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                'Seen an opportunity?',
-                style: TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.bold,
-                  color: AppTheme.textPrimary,
+                title,
+                style: theme.textTheme.bodyLarge?.copyWith(
+                  fontWeight: FontWeight.w700,
                 ),
               ),
-              SizedBox(height: 4),
+              const SizedBox(height: AppSpace.s4),
               Text(
-                'One quick submission, one reviewer check, then it\'s visible to everyone.',
-                style: TextStyle(
-                  fontSize: 14,
+                desc,
+                style: theme.textTheme.bodyMedium?.copyWith(
                   color: AppTheme.textSecondary,
                 ),
               ),
@@ -108,285 +363,109 @@ class _SubmitScreenState extends State<SubmitScreen> {
     );
   }
 
-  Widget _sectionLabel(String text) {
-    return Text(
-      text,
-      style: const TextStyle(
-        fontSize: 14,
-        fontWeight: FontWeight.w600,
-        color: AppTheme.textPrimary,
-      ),
-    );
-  }
+  // ---------- Success state ----------
 
-  Widget _textField(SubmitViewModel vm) {
-    return TextField(
-      controller: _textController,
-      onChanged: vm.setText,
-      maxLines: 4,
-      textInputAction: TextInputAction.done,
-      decoration: InputDecoration(
-        hintText:
-            'e.g. Software engineering internship at Flutterwave, Lagos, deadline Dec 20',
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
-      ),
-    );
-  }
+  Widget _successView(ThemeData theme, SubmitViewModel vm) {
+    final reference = vm.submissionId?.toString() ?? '—';
 
-  Widget _noteField(SubmitViewModel vm) {
-    return TextField(
-      controller: _noteController,
-      onChanged: vm.setNote,
-      maxLines: 2,
-      decoration: InputDecoration(
-        hintText: 'e.g. found this on IG',
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
-      ),
-    );
-  }
-
-  Widget _noteHeader() {
-    return Row(
-      children: [
-        Container(
-          width: 28,
-          height: 28,
-          decoration: BoxDecoration(
-            color: AppTheme.primaryLight,
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: const Icon(
-            Icons.note,
-            color: AppTheme.primary,
-            size: 16,
-          ),
-        ),
-        const SizedBox(width: 10),
-        const Text(
-          'Add a note (optional)',
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            color: AppTheme.textPrimary,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _screenshotCard(SubmitViewModel vm) {
     return AppCard(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(AppSpace.s36),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
+          const SuccessCheck(),
+          const SizedBox(height: AppSpace.s18),
+          Text(
+            'Submission received',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.headlineSmall,
+          ),
+          const SizedBox(height: AppSpace.s12),
           Row(
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Container(
-                width: 28,
-                height: 28,
-                decoration: BoxDecoration(
-                  color: AppTheme.primaryLight,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Icon(
-                  Icons.image,
-                  color: AppTheme.primary,
-                  size: 16,
-                ),
-              ),
-              const SizedBox(width: 10),
-              const Text(
-                'Add a screenshot',
-                style: TextStyle(
-                  fontSize: 14,
+              Text(
+                'Reference #$reference',
+                style: theme.textTheme.bodyLarge?.copyWith(
+                  fontFamily: 'monospace',
+                  fontSize: 16,
                   fontWeight: FontWeight.w600,
                   color: AppTheme.textPrimary,
                 ),
               ),
+              const SizedBox(width: AppSpace.s4),
+              IconButton(
+                onPressed: vm.submissionId != null
+                    ? () => _copyReference(context, reference)
+                    : null,
+                icon: const Icon(Icons.copy, size: 18),
+                tooltip: 'Copy reference',
+                constraints: const BoxConstraints(
+                  minWidth: AppSize.tapTarget,
+                  minHeight: AppSize.tapTarget,
+                ),
+              ),
             ],
           ),
-          const SizedBox(height: 16),
-          Container(
-            width: double.infinity,
-            height: 140,
-            decoration: BoxDecoration(
-              color: const Color(0xFFF3F4F6),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: AppTheme.border,
-                style: BorderStyle.solid,
-              ),
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Icon(
-                  Icons.cloud_upload_outlined,
-                  color: AppTheme.textMuted,
-                  size: 32,
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'Drag a screenshot or click here to browse',
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: AppTheme.textSecondary,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextButton(
-                  onPressed: vm.loading ? null : vm.pickImage,
-                  child: const Text('Choose image'),
-                ),
-              ],
-            ),
+          const SizedBox(height: AppSpace.s20),
+          const InlineBanner(
+            kind: InlineBannerKind.info,
+            title: 'A reviewer will check it',
+            message:
+                'A reviewer will check it, usually within a day. Once approved it appears in Browse and matching alerts.',
           ),
-          if (vm.image != null) ...[
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                const Icon(
-                  Icons.check_circle,
-                  color: AppTheme.success,
-                  size: 16,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    vm.image!.name,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      color: AppTheme.textPrimary,
-                    ),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
+          const SizedBox(height: AppSpace.s24),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final compact = ScoutBreakpoints.isCompact(context);
+              final submitAnother = ScoutButton(
+                label: 'Submit another',
+                variant: ScoutButtonVariant.outlined,
+                expand: true,
+                onPressed: () {
+                  _textController.clear();
+                  _noteController.clear();
+                  vm.startAnother();
+                },
+              );
+              final browse = ScoutButton(
+                label: 'Browse opportunities',
+                expand: true,
+                onPressed: () => widget.onIndexChanged(0),
+              );
 
-  Widget _submitButton(SubmitViewModel vm) {
-    return SizedBox(
-      width: double.infinity,
-      height: 52,
-      child: ElevatedButton(
-        onPressed: vm.loading ? null : vm.submit,
-        child: vm.loading
-            ? const SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: Colors.white,
-                ),
-              )
-            : const Text('Submit for review'),
-      ),
-    );
-  }
-
-  Widget _errorBox(SubmitViewModel vm) {
-    if (vm.error == null) return const SizedBox.shrink();
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFEF2F2),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFFECACA)),
-      ),
-      child: Row(
-        children: [
-          const Icon(
-            Icons.error_outline,
-            color: AppTheme.error,
-            size: 20,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              vm.error!,
-              style: const TextStyle(
-                color: AppTheme.error,
-                fontSize: 14,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ---------- Desktop layout: two columns, fits on screen ----------
-
-  Widget _buildWide(SubmitViewModel vm) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _header(),
-        const SizedBox(height: 24),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              if (compact) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    submitAnother,
+                    const SizedBox(height: AppSpace.s10),
+                    browse,
+                  ],
+                );
+              }
+              return Row(
                 children: [
-                  _sectionLabel('What did you see?'),
-                  const SizedBox(height: 8),
-                  _textField(vm),
-                  const SizedBox(height: 20),
-                  _noteHeader(),
-                  const SizedBox(height: 8),
-                  _noteField(vm),
+                  Expanded(child: submitAnother),
+                  const SizedBox(width: AppSpace.s12),
+                  Expanded(child: browse),
                 ],
-              ),
-            ),
-            const SizedBox(width: 24),
-            Expanded(
-              child: _screenshotCard(vm),
-            ),
-          ],
-        ),
-        const SizedBox(height: 24),
-        _submitButton(vm),
-        const SizedBox(height: 16),
-        _errorBox(vm),
-      ],
+              );
+            },
+          ),
+        ],
+      ),
     );
   }
 
-  // ---------- Mobile layout: single column, scrolls ----------
-
-  Widget _buildNarrow(SubmitViewModel vm) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _header(),
-        const SizedBox(height: 24),
-        _sectionLabel('What did you see?'),
-        const SizedBox(height: 8),
-        _textField(vm),
-        const SizedBox(height: 24),
-        _screenshotCard(vm),
-        const SizedBox(height: 24),
-        _noteHeader(),
-        const SizedBox(height: 8),
-        _noteField(vm),
-        const SizedBox(height: 24),
-        _submitButton(vm),
-        const SizedBox(height: 16),
-        _errorBox(vm),
-      ],
+  void _copyReference(BuildContext context, String ref) {
+    // Copy to clipboard is web-safe via Clipboard.
+    Clipboard.setData(ClipboardData(text: ref));
+    showScoutToast(
+      context,
+      null,
+      title: 'Reference copied',
+      kind: ScoutToastKind.info,
     );
   }
 }

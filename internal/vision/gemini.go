@@ -34,7 +34,10 @@ type ExtractedFields struct {
 }
 
 const (
-	model       = "gemini-2.0-flash"
+	// Pinned model. Google retires dated Flash models the API now
+	// returns 404 for; gemini-3.8-flash is the current replacement
+	// named in the retirement notice. Bump here when it too is retired.
+	model       = "gemini-3.8-flash"
 	endpointFmt = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s"
 	// Vision calls are slower than plain text; 60s keeps a slow
 	// Gemini from hanging the submit request while still failing

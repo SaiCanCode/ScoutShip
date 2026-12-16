@@ -58,7 +58,10 @@ func main() {
 	r := chi.NewRouter()
 
 	r.Use(cors.Handler(cors.Options{
-		AllowedOrigins:   []string{"http://localhost:*", "https://localhost:*"},
+		AllowedOrigins: []string{
+			"http://localhost:*", "https://localhost:*",
+			"http://127.0.0.1:*", "https://127.0.0.1:*",
+		},
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type"},
 		AllowCredentials: true,
@@ -96,6 +99,7 @@ func main() {
 		r.Use(authn.Middleware, auth.RequireRole(auth.RoleReviewer, auth.RoleAdmin))
 
 		r.Get("/admin/submissions", handleListPendingSubmissions(submissionsRepo))
+		r.Get("/admin/submissions/{id}/image", handleSubmissionImage(submissionsRepo))
 		r.Post("/admin/submissions/{id}/approve", handleApproveSubmission(submissionsRepo, postingsRepo))
 		r.Post("/admin/submissions/{id}/reject", handleRejectSubmission(submissionsRepo))
 

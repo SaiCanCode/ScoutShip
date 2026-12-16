@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -9,6 +10,27 @@ import (
 	"github.com/SaiCanCode/scoutship/internal/submissions"
 	"github.com/SaiCanCode/scoutship/internal/vision"
 )
+
+func TestSafeUploadPath(t *testing.T) {
+	t.Helper()
+
+	good := filepath.Join(uploadDir, "abc.jpg")
+	if got, err := safeUploadPath(good); err != nil || got == "" {
+		t.Fatalf("safeUploadPath(%q) = %q, %v; want a resolved path", good, got, err)
+	}
+
+	for _, bad := range []string{
+		"",
+		"../secrets/env",
+		`..\secrets\env`,
+		"/etc/passwd",
+		`C:\Windows\win.ini`,
+	} {
+		if _, err := safeUploadPath(bad); err == nil {
+			t.Errorf("safeUploadPath(%q) accepted a path outside uploadDir", bad)
+		}
+	}
+}
 
 func mustJSON(t *testing.T, v any) json.RawMessage {
 	t.Helper()
@@ -33,7 +55,7 @@ func TestSubmissionToPostingFromParsedFields(t *testing.T) {
 		}),
 	}
 
-	p, ok := submissionToPosting(sub, "", "")
+	p, ok := submissionToPosting(sub, submissionOverrides{})
 	if !ok {
 		t.Fatal("expected ok=true for submission with parsed fields")
 	}
@@ -68,7 +90,7 @@ func TestSubmissionToPostingTextOnlyFallback(t *testing.T) {
 		RawText: "Chevron internship 2026\nApply at chevron.example.com\nDeadline Jan 30",
 	}
 
-	p, ok := submissionToPosting(sub, "", "")
+	p, ok := submissionToPosting(sub, submissionOverrides{})
 	if !ok {
 		t.Fatal("expected ok=true for text-only submission")
 	}
@@ -97,7 +119,7 @@ func TestSubmissionToPostingUnparseableDeadlineLeftNil(t *testing.T) {
 		}),
 	}
 
-	p, ok := submissionToPosting(sub, "", "")
+	p, ok := submissionToPosting(sub, submissionOverrides{})
 	if !ok {
 		t.Fatal("expected ok=true")
 	}
@@ -114,7 +136,7 @@ func TestSubmissionToPostingNoTitleAtAll(t *testing.T) {
 			Company: "Only a company, no title",
 		}),
 	}
-	if _, ok := submissionToPosting(sub, "", ""); ok {
+	if _, ok := submissionToPosting(sub, submissionOverrides{}); ok {
 		t.Fatal("expected ok=false when there is no usable title")
 	}
 }
@@ -129,7 +151,7 @@ func TestSubmissionToPostingCorruptParsedFieldsDegrades(t *testing.T) {
 		ParsedFields: json.RawMessage(`{"title": `), // truncated JSON
 	}
 
-	p, ok := submissionToPosting(sub, "", "")
+	p, ok := submissionToPosting(sub, submissionOverrides{})
 	if !ok {
 		t.Fatal("expected ok=true via raw_text fallback")
 	}
@@ -183,4 +205,67 @@ func TestDeadlineFormatContract(t *testing.T) {
 	if _, err := time.Parse("2006-01-02", "2026-12-31"); err != nil {
 		t.Fatalf("reference layout broke: %v", err)
 	}
+}
+
+func TestSubmissionDTOSnakeCaseContract(t *testing.T) {
+	// The Flutter review screen reads snake_case keys (id, raw_text,
+	// image_path, parsed_fields, ...). Serializing the repository
+	// struct directly would leak Go field names and silently break
+	// the queue, so pin the wire shape here.
+	userID := int64(31)
+	imagePath := "uploads/submissions/abc.jpg"
+	note := "found on IG"
+
+	sub := submissions.Submission{
+		ID:                3,
+		SubmittedByUserID: &userID,
+		RawText:           "NasaWrites logo",
+		Note:              &note,
+		ImagePath:         &imagePath,
+		ParsedFields:      mustJSON(t, vision.ExtractedFields{Company: "NasaWrites"}),
+		Status:            submissions.StatusPendingReview,
+		CreatedAt:         time.Date(2026, 12, 11, 22, 13, 29, 0, time.UTC),
+	}
+
+	raw, err := json.Marshal(newSubmissionDTO(sub))
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+
+	want := []string{
+		"id", "submitted_by_user_id", "raw_text", "note",
+		"image_path", "parsed_fields", "status", "created_at",
+	}
+	for _, key := range want {
+		if _, ok := got[key]; !ok {
+			t.Errorf("DTO is missing %q; keys present: %v", key, keysOf(got))
+		}
+	}
+	if _, ok := got["ID"]; ok {
+		t.Error("DTO leaked Go field names (ID) instead of snake_case")
+	}
+	var id int64
+	if err := json.Unmarshal(got["id"], &id); err != nil || id != 3 {
+		t.Errorf("id = %v (err %v), want 3", id, err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(got["parsed_fields"], &parsed); err != nil {
+		t.Fatalf("parsed_fields did not decode as an object: %v", err)
+	}
+	if parsed["company"] != "NasaWrites" {
+		t.Errorf("parsed_fields.company = %v", parsed["company"])
+	}
+}
+
+func keysOf(m map[string]json.RawMessage) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	return keys
 }

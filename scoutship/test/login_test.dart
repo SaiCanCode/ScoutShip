@@ -17,6 +17,9 @@ class _FakeAuthHandler implements AuthHandler {
 
   @override
   Future<bool> isLoggedIn() async => false;
+
+  @override
+  Future<void> logout() async {}
 }
 
 Widget _app(AuthHandler handler) {
@@ -33,7 +36,7 @@ void main() {
     await tester.pumpWidget(_app(_FakeAuthHandler()));
 
     await tester.enterText(find.byType(TextField), 'someone@example.com');
-    await tester.tap(find.text('Get Started'));
+    await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
 
     expect(find.text('HOME_SCREEN'), findsOneWidget);
@@ -44,10 +47,11 @@ void main() {
     await tester.pumpWidget(_app(_FakeAuthHandler()));
 
     await tester.enterText(find.byType(TextField), 'not-an-email');
-    await tester.tap(find.text('Get Started'));
+    await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Please enter a valid email address (e.g., you@example.com).'), findsOneWidget);
+    expect(find.text('Enter a valid email, like you@example.com.'),
+        findsOneWidget);
     expect(find.text('HOME_SCREEN'), findsNothing);
   });
 
@@ -60,7 +64,7 @@ void main() {
     )));
 
     await tester.enterText(find.byType(TextField), 'someone@example.com');
-    await tester.tap(find.text('Get Started'));
+    await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
 
     expect(
@@ -68,5 +72,17 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('HOME_SCREEN'), findsNothing);
+  });
+
+  testWidgets('the screen explains that no password is needed',
+      (tester) async {
+    await tester.pumpWidget(_app(_FakeAuthHandler()));
+
+    expect(
+      find.text('No password needed. Enter your email and you are in.'),
+      findsOneWidget,
+    );
+    expect(find.text('Email'), findsOneWidget);
+    expect(find.text('Find it before the deadline.'), findsOneWidget);
   });
 }

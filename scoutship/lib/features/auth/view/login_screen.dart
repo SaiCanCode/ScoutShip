@@ -1,7 +1,23 @@
 import 'package:flutter/material.dart';
+import 'package:scoutship/core/breakpoints/scout_breakpoints.dart';
 import 'package:scoutship/core/theme/app_theme.dart';
+import 'package:scoutship/core/theme/opportunity_kind.dart';
+import 'package:scoutship/core/widgets/brand_mark.dart';
+import 'package:scoutship/core/widgets/scout_button.dart';
+import 'package:scoutship/core/widgets/scout_field.dart';
+import 'package:scoutship/core/widgets/scout_tags.dart';
+import 'package:scoutship/core/widgets/scout_toast.dart';
 import 'package:scoutship/features/auth/viewmodel/login_view_model.dart';
 
+/// Login: email-only entry point into Scoutship (specification section 7.1).
+///
+/// A 420 px column centred on the screen: the logo mark and name, the
+/// headline, a wrapping row of the four type tags, one line saying no
+/// password is needed, the email field, and a full-width Continue button.
+///
+/// Enter submits. Invalid input shows the error under the field and keeps
+/// focus there. While signing in the button reads "Signing in…" and is
+/// disabled.
 class LoginScreen extends StatefulWidget {
   final LoginViewModel viewModel;
 
@@ -13,120 +29,148 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final TextEditingController _emailController = TextEditingController();
+  final FocusNode _emailFocus = FocusNode();
 
   @override
   void dispose() {
     _emailController.dispose();
+    _emailFocus.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
     final ok = await widget.viewModel.login();
     if (!mounted) return;
-    if (ok) {
-      Navigator.of(context).pushReplacementNamed('/home');
+    if (!ok) {
+      // The error sits under the field, so the caret goes back there too.
+      _emailFocus.requestFocus();
+      return;
     }
+    showScoutToast(
+      context,
+      widget.viewModel.email,
+      title: 'Welcome back',
+    );
+    Navigator.of(context).pushReplacementNamed('/home');
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final width = MediaQuery.sizeOf(context).width;
+
     return Scaffold(
       backgroundColor: AppTheme.background,
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: ListenableBuilder(
-            listenable: widget.viewModel,
-            builder: (context, _) {
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: AppTheme.primary,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(
-                      Icons.explore_outlined,
-                      color: Colors.white,
-                      size: 24,
-                    ),
-                  ),
-                  const SizedBox(height: 32),
-                  const Text(
-                    'Find opportunities first',
-                    style: TextStyle(
-                      fontSize: 32,
-                      fontWeight: FontWeight.bold,
-                      color: AppTheme.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Internships, jobs and graduate programs, matched to you, before they\'re old news.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 16,
-                      color: AppTheme.textSecondary,
-                      height: 1.5,
-                    ),
-                  ),
-                  const SizedBox(height: 40),
-                  TextField(
-                    controller: _emailController,
-                    keyboardType: TextInputType.emailAddress,
-                    textInputAction: TextInputAction.done,
-                    autofillHints: const [AutofillHints.email],
-                    decoration: const InputDecoration(
-                      labelText: 'Email address',
-                      hintText: 'you@example.com',
-                    ),
-                    onChanged: widget.viewModel.setEmail,
-                    onSubmitted: (_) => _submit(),
-                  ),
-                  const SizedBox(height: 24),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 56,
-                    child: ElevatedButton(
-                      onPressed: widget.viewModel.loading ? null : _submit,
-                      child: widget.viewModel.loading
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final horizontal = ScoutBreakpoints.isCompact(context)
+                ? AppSpace.s16
+                : AppSpace.s24;
+
+            return SingleChildScrollView(
+              padding: EdgeInsets.symmetric(
+                horizontal: horizontal,
+                vertical: AppSpace.s24,
+              ),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: ListenableBuilder(
+                    listenable: widget.viewModel,
+                    builder: (context, _) {
+                      final error = widget.viewModel.error;
+
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          // 1. Logo mark and name.
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const BrandMark(size: 30),
+                              const SizedBox(width: AppSpace.s10),
+                              Text(
+                                'Scoutship',
+                                style: theme.textTheme.headlineSmall?.copyWith(
+                                  fontSize: 19,
+                                ),
                               ),
-                            )
-                          : const Text('Get Started'),
-                    ),
+                            ],
+                          ),
+                          const SizedBox(height: AppSpace.s28),
+
+                          // 2. Headline.
+                          Text(
+                            'Find it before the deadline.',
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.displayLarge?.copyWith(
+                              fontSize: AppTheme.displaySizeForWidth(width),
+                            ),
+                          ),
+                          const SizedBox(height: AppSpace.s20),
+
+                          // 3. The four type tags.
+                          Wrap(
+                            spacing: AppSpace.s8,
+                            runSpacing: AppSpace.s8,
+                            alignment: WrapAlignment.center,
+                            children: [
+                              for (final kind in OpportunityKind.values)
+                                if (kind != OpportunityKind.unknown)
+                                  TypeTag(kind: kind),
+                            ],
+                          ),
+                          const SizedBox(height: AppSpace.s28),
+
+                          // 4. One line in secondary text.
+                          Text(
+                            'No password needed. Enter your email and you are in.',
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: AppSpace.s24),
+
+                          // 5. Email field. The error sits directly under
+                          // the field, so it is shown once, not repeated in
+                          // a banner below.
+                          ScoutField(
+                            label: 'Email',
+                            hint: 'you@example.com',
+                            controller: _emailController,
+                            focusNode: _emailFocus,
+                            keyboardType: TextInputType.emailAddress,
+                            textInputAction: TextInputAction.done,
+                            autofillHints: const [AutofillHints.email],
+                            error: error,
+                            enabled: !widget.viewModel.loading,
+                            onChanged: widget.viewModel.setEmail,
+                            onSubmitted: (_) => _submit(),
+                          ),
+
+                          const SizedBox(height: AppSpace.s24),
+
+                          // 6. Primary full-width button.
+                          ScoutButton(
+                            label: widget.viewModel.loading
+                                ? 'Signing in.'
+                                : 'Continue',
+                            expand: true,
+                            loading: widget.viewModel.loading,
+                            onPressed:
+                                widget.viewModel.loading ? null : _submit,
+                          ),
+                        ],
+                      );
+                    },
                   ),
-                  if (widget.viewModel.error != null) ...[
-                    const SizedBox(height: 16),
-                    Text(
-                      widget.viewModel.error!,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: AppTheme.error,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 16),
-                  const Text(
-                    'No password — we remember you by this email.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: AppTheme.textMuted,
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
+                ),
+              ),
+            );
+          },
         ),
       ),
     );

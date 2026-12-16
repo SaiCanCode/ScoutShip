@@ -1,10 +1,19 @@
 import 'package:flutter/material.dart';
-import 'package:scoutship/core/theme/app_theme.dart';
-import 'package:scoutship/core/widgets/scout_scaffold.dart';
-import 'package:scoutship/core/widgets/widgets.dart';
+import 'package:scoutship/core/breakpoints/scout_breakpoints.dart';
 import 'package:scoutship/core/di/injection_container.dart';
+import 'package:scoutship/core/theme/app_theme.dart';
+import 'package:scoutship/core/theme/opportunity_kind.dart';
+import 'package:scoutship/core/widgets/widgets.dart';
 import 'package:scoutship/features/interests/viewmodel/interests_view_model.dart';
 
+/// Interests (specification section 7.8).
+///
+/// A 560 px column: the brand mark, a headline, one line of explanation,
+/// then the Type and Field chip groups and a full-width primary button.
+///
+/// The chips follow the same 34 px visual and 44 px hit target as every
+/// other filter in the app, so this screen is built entirely from the
+/// shared widget set rather than a local variant.
 class InterestsScreen extends StatefulWidget {
   final InjectionContainer di;
 
@@ -26,129 +35,122 @@ class _InterestsScreenState extends State<InterestsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return ScoutScaffold(
-      currentIndex: 2,
-      onIndexChanged: (_) {},
-      sidebarItems: const [],
-      bottomItems: const [],
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 500),
-          child: ListenableBuilder(
-            listenable: _vm,
-            builder: (context, _) {
-              return SingleChildScrollView(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text(
-                      'What are you interested in?',
-                      style: TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.bold,
-                        color: AppTheme.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Pick as many as you like — we\'ll use these to shape what you see first. You can change this anytime.',
-                      style: TextStyle(
-                        fontSize: 16,
-                        color: AppTheme.textSecondary,
-                        height: 1.5,
-                      ),
-                    ),
-                    const SizedBox(height: 32),
-                    const Text(
-                      'TYPE',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: AppTheme.textMuted,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    _buildPillRow(
-                      _vm.allTypes,
-                      _vm.selectedTypes,
-                      _vm.isTypeSelected,
-                      _vm.toggleType,
-                    ),
-                    const SizedBox(height: 32),
-                    const Text(
-                      'FIELD',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: AppTheme.textMuted,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    _buildPillRow(
-                      _vm.allFields,
-                      _vm.selectedFields,
-                      _vm.isFieldSelected,
-                      _vm.toggleField,
-                    ),
-                    const SizedBox(height: 40),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 56,
-                      child: ElevatedButton(
-                        onPressed: _vm.loading ? null : _saveAndContinue,
-                        child: _vm.loading
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Text('See my opportunities'),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    TextButton(
-                      onPressed: _vm.loading ? null : () => _navigateToBrowse(),
-                      child: const Text(
-                        'Skip for now',
-                        style: TextStyle(
-                          color: AppTheme.textMuted,
+    final theme = Theme.of(context);
+    final width = MediaQuery.sizeOf(context).width;
+
+    return Scaffold(
+      backgroundColor: AppTheme.background,
+      body: SafeArea(
+        child: ListenableBuilder(
+          listenable: _vm,
+          builder: (context, _) {
+            return SingleChildScrollView(
+              padding: EdgeInsets.symmetric(
+                horizontal: ScoutBreakpoints.paddingOf(context),
+                vertical: AppSpace.s24,
+              ),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const BrandMark(size: 40),
+                      const SizedBox(height: AppSpace.s24),
+                      Text(
+                        'What are you interested in?',
+                        style: theme.textTheme.displayLarge?.copyWith(
+                          fontSize: AppTheme.displaySizeForWidth(width),
                         ),
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: AppSpace.s8),
+                      Text(
+                        'Pick as many as you like. We will use these to shape '
+                        'what you see first. You can change this anytime.',
+                        style: theme.textTheme.bodyLarge?.copyWith(
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpace.s32),
+                      _chipGroup(
+                        theme,
+                        label: 'Type',
+                        children: [
+                          for (final type in _vm.allTypes)
+                            FilterChipX(
+                              label: opportunityKindFrom(type).label,
+                              dotColor: opportunityKindFrom(type).style.dot,
+                              selected: _vm.isTypeSelected(type),
+                              onTap: () => _vm.toggleType(type),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpace.s24),
+                      _chipGroup(
+                        theme,
+                        label: 'Field',
+                        children: [
+                          for (final field in _vm.allFields)
+                            FilterChipX(
+                              label: fieldLabel(field),
+                              dotColor: fieldDotColor(field),
+                              selected: _vm.isFieldSelected(field),
+                              onTap: () => _vm.toggleField(field),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpace.s32),
+                      ScoutButton(
+                        label: _vm.loading
+                            ? 'Saving…'
+                            : 'See my opportunities',
+                        expand: true,
+                        loading: _vm.loading,
+                        onPressed: _vm.loading ? null : _saveAndContinue,
+                      ),
+                      const SizedBox(height: AppSpace.s10),
+                      Center(
+                        child: TextButton(
+                          onPressed:
+                              _vm.loading ? null : () => _navigateToBrowse(),
+                          child: const Text('Skip for now'),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              );
-            },
-          ),
+              ),
+            );
+          },
         ),
       ),
     );
   }
 
-  Widget _buildPillRow(
-    List<String> items,
-    List<String> selected,
-    bool Function(String) isSelected,
-    void Function(String) onToggle,
-  ) {
-    return Wrap(
-      spacing: 12,
-      runSpacing: 12,
-      children: items.map((item) {
-        final chosen = selected.contains(item);
-        return PillBadge(
-          text: item,
-          selected: chosen,
-          onTap: () => onToggle(item),
-        );
-      }).toList(),
+  /// A labelled group of filter chips.
+  Widget _chipGroup(
+    ThemeData theme, {
+    required String label,
+    required List<Widget> children,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          style: theme.textTheme.labelLarge?.copyWith(
+            color: AppTheme.textSecondary,
+          ),
+        ),
+        const SizedBox(height: AppSpace.s8),
+        Wrap(
+          spacing: AppSpace.s8,
+          runSpacing: AppSpace.s8,
+          children: children,
+        ),
+      ],
     );
   }
 

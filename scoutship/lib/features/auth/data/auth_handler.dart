@@ -3,6 +3,7 @@ import 'package:scoutship/core/api/api_client.dart';
 abstract class AuthHandler {
   Future<void> login(String email);
   Future<bool> isLoggedIn();
+  Future<void> logout();
 }
 
 class AuthHandlerImpl implements AuthHandler {
@@ -26,6 +27,9 @@ class AuthHandlerImpl implements AuthHandler {
 
   @override
   Future<bool> isLoggedIn() => _api.session.isLoggedIn;
+
+  @override
+  Future<void> logout() => _api.session.clear();
 }
 
 class MockAuthHandler implements AuthHandler {
@@ -36,4 +40,7 @@ class MockAuthHandler implements AuthHandler {
 
   @override
   Future<bool> isLoggedIn() async => false;
+
+  @override
+  Future<void> logout() async {}
 }

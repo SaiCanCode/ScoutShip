@@ -36,11 +36,20 @@ class FeedbackViewModel extends ChangeNotifier {
       _feedbackId = await _feedback.submit(_message.trim());
       return true;
     } catch (e) {
-      _error = e.toString();
+      // Raw exception text never reaches the screen.
+      _error = 'We could not send that. Check your connection and try again.';
       return false;
     } finally {
       _loading = false;
       notifyListeners();
     }
+  }
+
+  /// Clears the sent state so the person can send another note.
+  void reset() {
+    _message = '';
+    _feedbackId = null;
+    _error = null;
+    notifyListeners();
   }
 }

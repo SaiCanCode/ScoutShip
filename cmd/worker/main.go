@@ -2,9 +2,9 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/SaiCanCode/scoutship/internal/alerts"
 	"github.com/SaiCanCode/scoutship/internal/config"
@@ -40,6 +40,11 @@ func main() {
 	postingsRepo := postings.NewRepository(pool)
 	alertsRepo := alerts.NewRepository(pool)
 
+	// Stays nil until a provider (Resend/SendGrid) is wired. A nil mailer is
+	// not a reason to pretend: dispatchJob refuses to mark anything sent
+	// without one. See the comment there.
+	var mailer alerts.Mailer
+
 	jobbermanClient := jobberman.New(jobberman.Config{
 		ApifyActorRunURL: cfg.JobbermanActorURL,
 		ApifyToken:       cfg.ApifyToken,
@@ -48,6 +53,11 @@ func main() {
 
 	scrapeJob := func() {
 		log.Println("scrape job: starting")
+		// Captured before the fetch: the watermark becomes this instant, so
+		// anything inserted while the scrape runs is still newer than it and
+		// is picked up next time instead of being lost.
+		jobStart := time.Now().UTC()
+
 		results, err := jobbermanClient.Fetch(ctx)
 		if err != nil {
 			log.Printf("scrape job: jobberman fetch failed: %v", err)
@@ -66,7 +76,7 @@ func main() {
 		}
 		log.Printf("scrape job: done, %d new postings out of %d fetched", inserted, len(results))
 
-		matched, err := alertsRepo.EnqueueMatches(ctx)
+		matched, err := alertsRepo.EnqueueMatches(ctx, jobStart)
 		if err != nil {
 			log.Printf("scrape job: enqueue matches failed: %v", err)
 			return
@@ -76,22 +86,12 @@ func main() {
 
 	dispatchJob := func() {
 		log.Println("dispatch job: starting")
-		due, err := alertsRepo.FetchDue(ctx, 100)
+		sent, failed, err := dispatchOnce(ctx, alertsRepo, mailer, 100, alerts.MaxSendAttempts)
 		if err != nil {
-			log.Printf("dispatch job: fetch due failed: %v", err)
+			log.Printf("dispatch job: %v", err)
 			return
 		}
-		for _, a := range due {
-			subject := fmt.Sprintf("New opportunity: %s at %s", a.PostingTitle, a.CompanyName)
-			body := fmt.Sprintf("%s\n%s\n\n%s", a.PostingTitle, a.Location, a.ExternalRef)
-			// TODO: wire real Mailer implementation (Resend/SendGrid) here.
-			_ = subject
-			_ = body
-			if err := alertsRepo.MarkSent(ctx, a.AlertID); err != nil {
-				log.Printf("dispatch job: mark sent failed for alert %d: %v", a.AlertID, err)
-			}
-		}
-		log.Printf("dispatch job: processed %d alerts", len(due))
+		log.Printf("dispatch job: sent %d, failed %d", sent, failed)
 	}
 
 	c := cron.New()

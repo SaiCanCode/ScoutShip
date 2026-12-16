@@ -90,14 +90,19 @@ func (r *Repository) FindNearDuplicate(ctx context.Context, hash string, thresho
 
 // ListPending returns submissions awaiting review, oldest first so a
 // reviewer works down the backlog in submission order.
+//
+// The submitter's email is joined in so the review queue can show who sent
+// each submission without a second round trip per card.
 func (r *Repository) ListPending(ctx context.Context, limit int) ([]Submission, error) {
 	const q = `
-		SELECT id, submitted_by_user_id, raw_text, image_path,
-		       parsed_fields, parsed_posting_id, status, image_phash,
-		       reviewed_by, reviewed_at, created_at, note
-		FROM submissions
-		WHERE status = $1
-		ORDER BY created_at ASC
+		SELECT s.id, s.submitted_by_user_id, s.raw_text, s.image_path,
+		       s.parsed_fields, s.parsed_posting_id, s.status, s.image_phash,
+		       s.reviewed_by, s.reviewed_at, s.created_at, s.note,
+		       u.email
+		FROM submissions s
+		LEFT JOIN users u ON u.id = s.submitted_by_user_id
+		WHERE s.status = $1
+		ORDER BY s.created_at ASC
 		LIMIT $2
 	`
 	rows, err := r.pool.Query(ctx, q, StatusPendingReview, limit)
@@ -109,7 +114,7 @@ func (r *Repository) ListPending(ctx context.Context, limit int) ([]Submission, 
 	var out []Submission
 	for rows.Next() {
 		var s Submission
-		if err := scanSubmission(rows, &s); err != nil {
+		if err := scanSubmissionInto(rows, &s, &s.SubmittedByEmail); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -198,9 +203,18 @@ func (r *Repository) SetParsedPostingID(ctx context.Context, submissionID, posti
 // scanSubmission scans one row in the canonical column order shared
 // by FindNearDuplicate, ListPending, and Find.
 func scanSubmission(rows pgx.Rows, s *Submission) error {
-	return rows.Scan(
+	return scanSubmissionInto(rows, s)
+}
+
+// scanSubmissionInto scans the canonical submission columns and then any
+// extra destinations the query appended. ListPending uses the extra slot
+// for the joined submitter email, so the column order stays in one place.
+func scanSubmissionInto(rows pgx.Rows, s *Submission, extra ...any) error {
+	dest := []any{
 		&s.ID, &s.SubmittedByUserID, &s.RawText, &s.ImagePath,
 		&s.ParsedFields, &s.ParsedPostingID, &s.Status, &s.ImagePhash,
 		&s.ReviewedBy, &s.ReviewedAt, &s.CreatedAt, &s.Note,
-	)
+	}
+	dest = append(dest, extra...)
+	return rows.Scan(dest...)
 }

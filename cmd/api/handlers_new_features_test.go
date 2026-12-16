@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/SaiCanCode/scoutship/internal/auth"
@@ -223,14 +224,72 @@ func TestDeleteSavedSearchOwned(t *testing.T) {
 		t.Errorf("delete owned: expected 200, got %d", code)
 	}
 
-	// Verify it's gone.
-	var count int
-	err = pool.QueryRow(ctx, `SELECT count(*) FROM saved_searches WHERE id = $1`, searchID).Scan(&count)
+	// The row is deactivated rather than removed so Undo can restore it.
+	// What matters to the person is that it is no longer listed.
+	var active bool
+	err = pool.QueryRow(ctx,
+		`SELECT is_active FROM saved_searches WHERE id = $1`, searchID).Scan(&active)
 	if err != nil {
 		t.Fatalf("checking deletion: %v", err)
 	}
-	if count != 0 {
-		t.Errorf("saved search still exists after delete: count = %d", count)
+	if active {
+		t.Error("saved search is still active after delete")
+	}
+
+	// It must not appear in the list any more.
+	listHandler := handleListSavedSearches(pool)
+	code, body := callHandler(t, listHandler, "GET", "/saved-searches",
+		userID, auth.RoleUser, false)
+	if code != http.StatusOK {
+		t.Fatalf("GET /saved-searches: expected 200, got %d: %s", code, body)
+	}
+	if strings.Contains(body, fmt.Sprintf("%d", searchID)) {
+		t.Errorf("deleted saved search still appears in the list: %s", body)
+	}
+}
+
+// TestRestoreDeletedSavedSearch covers the Undo action in the delete toast:
+// a deactivated search can be brought back with its id and settings.
+func TestRestoreDeletedSavedSearch(t *testing.T) {
+	pool := setUpTestSchema(t)
+
+	userID := insertTestUser(t, pool, auth.RoleUser, false)
+
+	ctx := context.Background()
+	var searchID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO saved_searches (user_id, field, opportunity_type, frequency)
+		VALUES ($1, 'software_engineering', 'internship', 'daily') RETURNING id
+	`, userID).Scan(&searchID)
+	if err != nil {
+		t.Fatalf("inserting test saved search: %v", err)
+	}
+
+	deleteHandler := handleDeleteSavedSearch(pool)
+	code, _ := callHandler(t, deleteHandler, "DELETE",
+		fmt.Sprintf("/saved-searches/%d", searchID),
+		userID, auth.RoleUser, false)
+	if code != http.StatusOK {
+		t.Fatalf("delete: expected 200, got %d", code)
+	}
+
+	patchHandler := handlePatchSavedSearch(pool)
+	code, body := callHandlerWithBody(t, patchHandler, "PATCH",
+		fmt.Sprintf("/saved-searches/%d", searchID),
+		userID, auth.RoleUser, false,
+		map[string]any{"is_active": true})
+	if code != http.StatusOK {
+		t.Fatalf("restore: expected 200, got %d: %s", code, body)
+	}
+
+	var active bool
+	err = pool.QueryRow(ctx,
+		`SELECT is_active FROM saved_searches WHERE id = $1`, searchID).Scan(&active)
+	if err != nil {
+		t.Fatalf("checking restore: %v", err)
+	}
+	if !active {
+		t.Error("saved search was not restored")
 	}
 }
 

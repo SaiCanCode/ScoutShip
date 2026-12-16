@@ -1,8 +1,19 @@
 import 'package:flutter/material.dart';
-import 'package:scoutship/core/theme/app_theme.dart';
-import 'package:scoutship/core/widgets/widgets.dart';
+import 'package:scoutship/browse/model/posting.dart';
 import 'package:scoutship/browse/viewmodel/browse_view_model.dart';
+import 'package:scoutship/core/breakpoints/scout_breakpoints.dart';
+import 'package:scoutship/core/theme/app_theme.dart';
+import 'package:scoutship/core/theme/opportunity_kind.dart';
+import 'package:scoutship/core/widgets/widgets.dart';
 
+/// Browse (specification section 7.2).
+///
+/// Top to bottom: the header, the summary strip, the search field, the Type
+/// and Field filter groups, the result row with Clear all, and the card grid.
+///
+/// The grid uses two columns when the content width reaches 640 px and one
+/// column on compact. On phones the Type and Field labels sit on their own
+/// line above their chips.
 class BrowseScreen extends StatefulWidget {
   final BrowseViewModel viewModel;
   final List<String> initialTypes;
@@ -24,18 +35,14 @@ class BrowseScreen extends StatefulWidget {
 }
 
 class _BrowseScreenState extends State<BrowseScreen> {
-  final TextEditingController _searchController = TextEditingController();
-  final List<String> _selectedTypes = [];
-  final List<String> _selectedFields = [];
-
-  static const List<String> _allTypes = [
+  static const List<String> _types = [
     'internship',
     'graduate_trainee',
     'full_time',
     'scholarship',
   ];
 
-  static const List<String> _allFields = [
+  static const List<String> _fields = [
     'software_engineering',
     'mobile_development',
     'data_ai',
@@ -46,12 +53,18 @@ class _BrowseScreenState extends State<BrowseScreen> {
     'other',
   ];
 
+  final TextEditingController _searchController = TextEditingController();
+
+  BrowseViewModel get _vm => widget.viewModel;
+
   @override
   void initState() {
     super.initState();
-    _selectedTypes.addAll(widget.initialTypes);
-    _selectedFields.addAll(widget.initialFields);
-    _load();
+    _vm.seedFilters(
+      types: widget.initialTypes,
+      fields: widget.initialFields,
+    );
+    _vm.load();
   }
 
   @override
@@ -60,299 +73,399 @@ class _BrowseScreenState extends State<BrowseScreen> {
     super.dispose();
   }
 
-  Future<void> _load() async {
-    await widget.viewModel.load(
-      role: _searchController.text.isNotEmpty ? _searchController.text : null,
-      location: null,
-      type: _selectedTypes.isNotEmpty ? _selectedTypes.first : null,
-      field: _selectedFields.isNotEmpty ? _selectedFields.first : null,
-      limit: 20,
+  void _clearFilters() {
+    _searchController.clear();
+    _vm.clearFilters();
+    showScoutToast(
+      context,
+      null,
+      title: 'Filters cleared',
+      kind: ScoutToastKind.info,
     );
   }
 
-  Future<void> _loadMore() async {
-    await widget.viewModel.load(
-      role: _searchController.text.isNotEmpty ? _searchController.text : null,
-      location: null,
-      type: _selectedTypes.isNotEmpty ? _selectedTypes.first : null,
-      field: _selectedFields.isNotEmpty ? _selectedFields.first : null,
-      limit: 20,
-      cursor: widget.viewModel.nextCursor,
-      loadMore: true,
-    );
-  }
-
-  void _toggleType(String type) {
-    setState(() {
-      if (_selectedTypes.contains(type)) {
-        _selectedTypes.remove(type);
-      } else {
-        _selectedTypes
-          ..clear()
-          ..add(type);
-      }
-    });
-    _load();
-  }
-
-  void _toggleField(String field) {
-    setState(() {
-      if (_selectedFields.contains(field)) {
-        _selectedFields.remove(field);
-      } else {
-        _selectedFields
-          ..clear()
-          ..add(field);
-      }
-    });
-    _load();
-  }
+  void _goToSubmit() => widget.onIndexChanged(1);
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1200),
-        child: ListenableBuilder(
-          listenable: widget.viewModel,
-          builder: (context, _) {
-            final vm = widget.viewModel;
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) {
+        return ResponsivePage(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              PageHeader(
+                title: 'Browse',
+                subtitle:
+                    'Verified opportunities for students and early-career talent in Nigeria.',
+              ),
+              const SizedBox(height: AppSpace.s18),
+              _SummaryStrip(items: _vm.items),
+              const SizedBox(height: AppSpace.s18),
+              ScoutSearchField(
+                controller: _searchController,
+                hint: 'Search role, company or skill',
+                onChanged: _vm.setQuery,
+                onSubmitted: (value) => _vm.setQuery(value, immediate: true),
+                onClear: () {
+                  _searchController.clear();
+                  _vm.setQuery('', immediate: true);
+                },
+              ),              const SizedBox(height: AppSpace.s24),
+              _FilterGroup(
+                label: 'Type',
                 children: [
-                  const Text(
-                    'Browse opportunities',
-                    style: TextStyle(
-                      fontSize: 28,
-                      fontWeight: FontWeight.bold,
-                      color: AppTheme.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  Container(
-                    decoration: BoxDecoration(
-                      color: AppTheme.surface,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppTheme.border),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _searchController,
-                            decoration: const InputDecoration(
-                              hintText:
-                                  'e.g. graduate training programs currently open in Lagos',
-                              border: InputBorder.none,
-                              contentPadding: EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 16,
-                              ),
-                            ),
-                            onSubmitted: (_) => _load(),
-                          ),
-                        ),
-                        Container(
-                          decoration: BoxDecoration(
-                            color: AppTheme.primary,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: IconButton(
-                            onPressed: _load,
-                            icon: const Icon(
-                              Icons.arrow_forward,
-                              color: Colors.white,
-                              size: 20,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 12,
-                    children: [
-                      ..._allTypes.map((type) {
-                        final chosen = _selectedTypes.contains(type);
-                        return PillBadge(
-                          text: type.replaceAll('_', ' ').toUpperCase(),
-                          selected: chosen,
-                          onTap: () => _toggleType(type),
-                        );
-                      }),
-                      ..._allFields.map((field) {
-                        final chosen = _selectedFields.contains(field);
-                        return PillBadge(
-                          text: field.replaceAll('_', ' '),
-                          selected: chosen,
-                          onTap: () => _toggleField(field),
-                        );
-                      }),
-                    ],
-                  ),
-                  const SizedBox(height: 24),
-                  if (vm.error != null)
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFEF2F2),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFFECACA)),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(
-                            Icons.error_outline,
-                            color: AppTheme.error,
-                            size: 20,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              vm.error!,
-                              style: const TextStyle(
-                                color: AppTheme.error,
-                                fontSize: 14,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  if (vm.loading)
-                    const Center(
-                      child: Padding(
-                        padding: EdgeInsets.all(32),
-                        child: CircularProgressIndicator(
-                          color: AppTheme.primary,
-                        ),
-                      ),
-                    )
-                  else if (vm.items.isEmpty)
-                    Container(
-                      padding: const EdgeInsets.all(48),
-                      child: Column(
-                        children: [
-                          const Icon(
-                            Icons.search_off,
-                            size: 64,
-                            color: AppTheme.textMuted,
-                          ),
-                          const SizedBox(height: 16),
-                          const Text(
-                            'No opportunities yet.',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w600,
-                              color: AppTheme.textPrimary,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          const Text(
-                            'Check back soon — new opportunities arrive regularly.',
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: AppTheme.textSecondary,
-                            ),
-                            textAlign: TextAlign.center,
-                          ),
-                        ],
-                      ),
-                    )
-                  else
-                    GridView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      gridDelegate:
-                          const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 3,
-                        crossAxisSpacing: 16,
-                        mainAxisSpacing: 16,
-                        childAspectRatio: 1.15,
-                      ),
-                      itemCount: vm.items.length +
-                          (vm.nextCursor != null ? 1 : 0),
-                      itemBuilder: (context, index) {
-                        if (index == vm.items.length) {
-                          return AppCard(
-                            padding: const EdgeInsets.all(20),
-                            onTap:
-                                vm.nextCursor != null ? _loadMore : null,
-                            child: Center(
-                              child: Text(
-                                'Load more',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppTheme.primary,
-                                ),
-                              ),
-                            ),
-                          );
-                        }
-                        final p = vm.items[index];
-                        return AppCard(
-                          onTap: () {
-                            // TODO: navigate to posting detail
-                          },
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      p.title,
-                                      style: const TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.bold,
-                                        color: AppTheme.textPrimary,
-                                      ),
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  if (p.deadline != null)
-                                    PillBadge(
-                                      text: '${p.deadline} left',
-                                      backgroundColor:
-                                          const Color(0xFFFEF3C7),
-                                      textColor: const Color(0xFF92400E),
-                                    ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                '${p.companyName ?? ''} · ${p.location ?? ''}',
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  color: AppTheme.textSecondary,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              const Spacer(),
-                              if (p.field != null)
-                                PillBadge(
-                                  text: p.field!,
-                                  backgroundColor: AppTheme.primaryLight,
-                                  textColor: AppTheme.primary,
-                                ),
-                            ],
-                          ),
+                  for (final type in _types)
+                    Builder(
+                      builder: (context) {
+                        final kind = opportunityKindFrom(type);
+                        final selected = _vm.type == type;
+                        return FilterChipX(
+                          label: kind.label,
+                          dotColor: kind.style.dot,
+                          selected: selected,
+                          onTap: () => _vm.setType(selected ? null : type),
                         );
                       },
                     ),
                 ],
               ),
+              const SizedBox(height: AppSpace.s16),
+              _FilterGroup(
+                label: 'Field',
+                children: [
+                  for (final field in _fields)
+                    FilterChipX(
+                      label: fieldLabel(field),
+                      dotColor: fieldDotColor(field),
+                      selected: _vm.field == field,
+                      onTap: () => _vm.setField(_vm.field == field ? null : field),
+                    ),
+                ],
+              ),
+              const SizedBox(height: AppSpace.s24),
+              _ResultRow(
+                count: _vm.items.length,
+                activeFilterCount: _vm.activeFilterCount,
+                loading: _vm.isLoading,
+                onClear: _clearFilters,
+              ),
+              const SizedBox(height: AppSpace.s16),
+              if (_vm.error != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpace.s16),
+                  child: InlineBanner(
+                    kind: InlineBannerKind.error,
+                    title: 'Could not load opportunities',
+                    message:
+                        'Check your connection and try again. Nothing you did was lost.',
+                    action: ScoutButton(
+                      label: 'Retry',
+                      variant: ScoutButtonVariant.outlined,
+                      small: true,
+                      onPressed: _vm.refresh,
+                    ),
+                  ),
+                ),
+              _content(),
+              const SizedBox(height: AppSpace.s32),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _content() {
+    if (_vm.isLoading && _vm.items.isEmpty) {
+      return const _SkeletonGrid();
+    }
+
+    if (_vm.items.isEmpty) {
+      if (_vm.error != null) {
+        return const SizedBox(height: AppSpace.s48);
+      }
+      return _vm.hasFilters
+          ? EmptyState(
+              icon: Icons.search_off,
+              title: 'No matches for these filters',
+              message:
+                  'Try fewer filters, or tell us about an opportunity we have missed.',
+              primaryAction: ScoutButton(
+                label: 'Clear all filters',
+                onPressed: _clearFilters,
+              ),
+              secondaryAction: ScoutButton(
+                label: 'Submit an opportunity',
+                variant: ScoutButtonVariant.outlined,
+                onPressed: _goToSubmit,
+              ),
+            )
+          : EmptyState(
+              icon: Icons.work_outline,
+              title: 'Nothing published yet',
+              message:
+                  'New opportunities arrive regularly. Check back soon, or share one you have seen.',
+              primaryAction: ScoutButton(
+                label: 'Submit an opportunity',
+                onPressed: _goToSubmit,
+              ),
             );
-          },
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ResponsiveGrid(
+          minColumnWidth: ScoutBreakpoints.opportunityCardMinWidth,
+          gap: ScoutBreakpoints.opportunityGap,
+          children: [
+            for (final posting in _vm.items)
+              OpportunityCard(
+                companyName: posting.companyName,
+                location: posting.location,
+                title: posting.title,
+                opportunityType: posting.opportunityType,
+                field: posting.field,
+                skillTags: posting.skillTags,
+                deadline: DeadlinePill.parse(posting.deadline),
+              ),
+          ],
         ),
+        if (_vm.nextCursor != null) ...[
+          const SizedBox(height: AppSpace.s24),
+          Center(
+            child: ScoutButton(
+              label: 'Load more',
+              variant: ScoutButtonVariant.outlined,
+              loading: _vm.isLoading,
+              onPressed: _vm.isLoading ? null : _vm.loadMore,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// The summary strip: primaryLight background, primaryOnLight text, radius
+/// 18 and 16 by 20 padding.
+class _SummaryStrip extends StatelessWidget {
+  final List<Posting> items;
+
+  const _SummaryStrip({required this.items});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final closingSoon = items.where(_closesWithinAWeek).length;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpace.s20,
+        vertical: AppSpace.s16,
+      ),
+      decoration: BoxDecoration(
+        color: AppTheme.primaryLight,
+        borderRadius: BorderRadius.circular(AppRadius.card),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.schedule_outlined,
+            size: 24,
+            color: AppTheme.primaryOnLight,
+          ),
+          const SizedBox(width: AppSpace.s12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '${items.length} open ${items.length == 1 ? 'opportunity' : 'opportunities'}',
+                  style: theme.textTheme.bodyLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.primaryOnLight,
+                  ),
+                ),
+                Text(
+                  closingSoon == 0
+                      ? 'None close within a week yet.'
+                      : '$closingSoon close within a week, so check those first.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: AppTheme.primaryOnLight,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static bool _closesWithinAWeek(Posting posting) {
+    final deadline = DeadlinePill.parse(posting.deadline);
+    if (deadline == null) return false;
+    final today = DateTime.now();
+    final start = DateTime(today.year, today.month, today.day);
+    final end = DateTime(deadline.year, deadline.month, deadline.day);
+    final days = end.difference(start).inDays;
+    return days >= 0 && days <= 7;
+  }
+}
+
+/// A labelled filter group. On compact the label sits on its own line above
+/// the chips; on wider screens it sits beside them.
+class _FilterGroup extends StatelessWidget {
+  final String label;
+  final List<Widget> children;
+
+  const _FilterGroup({required this.label, required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    final labelWidget = Text(
+      label,
+      style: theme.textTheme.bodySmall?.copyWith(
+        fontWeight: FontWeight.w600,
+        color: AppTheme.textSecondary,
+      ),
+    );
+
+    final chips = Wrap(
+      spacing: AppSpace.s8,
+      runSpacing: AppSpace.s8,
+      children: children,
+    );
+
+    if (ScoutBreakpoints.isCompact(context)) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          labelWidget,
+          const SizedBox(height: AppSpace.s8),
+          chips,
+        ],
+      );
+    }
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(width: 48, child: labelWidget),
+        const SizedBox(width: AppSpace.s12),
+        Expanded(child: chips),
+      ],
+    );
+  }
+}
+
+/// The result row: the count on the left, Clear all on the right.
+class _ResultRow extends StatelessWidget {
+  final int count;
+  final int activeFilterCount;
+  final bool loading;
+  final VoidCallback onClear;
+
+  const _ResultRow({
+    required this.count,
+    required this.activeFilterCount,
+    required this.loading,
+    required this.onClear,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            loading
+                ? 'Loading…'
+                : '$count ${count == 1 ? 'opportunity' : 'opportunities'}',
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontWeight: FontWeight.w600,
+              color: AppTheme.textSecondary,
+            ),
+          ),
+        ),
+        if (activeFilterCount > 0)
+          TextButton(
+            onPressed: onClear,
+            style: TextButton.styleFrom(
+              foregroundColor: AppTheme.primaryOnLight,
+              minimumSize: const Size(0, AppSize.tapTarget),
+              textStyle: theme.textTheme.bodySmall?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            child: Text('Clear all ($activeFilterCount)'),
+          ),
+      ],
+    );
+  }
+}
+
+/// Four skeleton cards while the first page loads.
+class _SkeletonGrid extends StatelessWidget {
+  const _SkeletonGrid();
+
+  @override
+  Widget build(BuildContext context) {
+    return ResponsiveGrid(
+      minColumnWidth: ScoutBreakpoints.twoColumnContentWidth,
+      gap: AppSpace.s14,
+      children: const [
+        _PostingCardSkeleton(),
+        _PostingCardSkeleton(),
+        _PostingCardSkeleton(),
+        _PostingCardSkeleton(),
+      ],
+    );
+  }
+}
+
+class _PostingCardSkeleton extends StatelessWidget {
+  const _PostingCardSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return const AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              SkeletonBox(width: 44, height: 44),
+              SizedBox(width: AppSpace.s12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SkeletonBox(width: 140, height: 14),
+                    SizedBox(height: AppSpace.s8),
+                    SkeletonBox(width: 90, height: 11),
+                  ],
+                ),
+              ),
+              SkeletonBox(width: 84, height: 22),
+            ],
+          ),
+          SizedBox(height: AppSpace.s14),
+          SkeletonBox(height: 18),
+          SizedBox(height: AppSpace.s8),
+          SkeletonBox(width: 210, height: 18),
+          SizedBox(height: AppSpace.s14),
+          SkeletonBox(width: 170, height: 24),
+        ],
       ),
     );
   }

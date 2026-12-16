@@ -195,6 +195,37 @@ func handleSubmitSubmission(repo *submissions.Repository, visionClient *vision.C
 	}
 }
 
+// submissionDTO is the wire shape for the review queue. The repository
+// struct has no json tags on purpose (it mirrors the DB columns), so
+// serializing it directly would emit Go field names (ID, RawText, ...)
+// while every client and the documented API contract use snake_case.
+// Keeping the mapping explicit makes the contract obvious and testable.
+type submissionDTO struct {
+	ID                int64           `json:"id"`
+	SubmittedByUserID *int64          `json:"submitted_by_user_id"`
+	SubmittedByEmail  *string         `json:"submitted_by_email,omitempty"`
+	RawText           string          `json:"raw_text"`
+	Note              *string         `json:"note"`
+	ImagePath         *string         `json:"image_path"`
+	ParsedFields      json.RawMessage `json:"parsed_fields"`
+	Status            string          `json:"status"`
+	CreatedAt         time.Time       `json:"created_at"`
+}
+
+func newSubmissionDTO(s submissions.Submission) submissionDTO {
+	return submissionDTO{
+		ID:                s.ID,
+		SubmittedByUserID: s.SubmittedByUserID,
+		SubmittedByEmail:  s.SubmittedByEmail,
+		RawText:           s.RawText,
+		Note:              s.Note,
+		ImagePath:         s.ImagePath,
+		ParsedFields:      s.ParsedFields,
+		Status:            string(s.Status),
+		CreatedAt:         s.CreatedAt,
+	}
+}
+
 // handleListPendingSubmissions implements GET /admin/submissions —
 // the review queue, oldest first. Includes image_path (and the frozen
 // parsed_fields) so the review UI can show the original screenshot
@@ -220,7 +251,11 @@ func handleListPendingSubmissions(repo *submissions.Repository) http.HandlerFunc
 		if items == nil {
 			items = []submissions.Submission{} // encode [] not null
 		}
-		writeJSON(w, http.StatusOK, items)
+		out := make([]submissionDTO, len(items))
+		for i, s := range items {
+			out[i] = newSubmissionDTO(s)
+		}
+		writeJSON(w, http.StatusOK, out)
 	}
 }
 
@@ -259,18 +294,29 @@ func handleApproveSubmission(subRepo *submissions.Repository, postRepo *postings
 			return
 		}
 
-		// Optional reviewer-supplied taxonomy overrides. A human
-		// glancing at the submission can confirm or override whatever
-		// Gemini guessed before the posting goes live.
+		// Optional reviewer-supplied overrides. A human glancing at the
+		// submission can confirm or override whatever Gemini guessed
+		// before the posting goes live. Title, company and location are
+		// accepted so an image-only submission can be fixed by the
+		// reviewer rather than being unpublishable.
 		var overrideBody struct {
 			Field           string `json:"field"`
 			OpportunityType string `json:"opportunity_type"`
+			Title           string `json:"title"`
+			Company         string `json:"company"`
+			Location        string `json:"location"`
 		}
 		if req.Body != nil {
 			_ = json.NewDecoder(req.Body).Decode(&overrideBody)
 		}
 
-		postingID, merged, err := createPostingFromSubmission(req.Context(), postRepo, sub, overrideBody.Field, overrideBody.OpportunityType)
+		postingID, merged, err := createPostingFromSubmission(req.Context(), postRepo, sub, submissionOverrides{
+			Field:           overrideBody.Field,
+			OpportunityType: overrideBody.OpportunityType,
+			Title:           overrideBody.Title,
+			Company:         overrideBody.Company,
+			Location:        overrideBody.Location,
+		})
 		if err != nil {
 			log.Printf("approve: building posting from submission %d: %v", id, err)
 			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
@@ -307,6 +353,16 @@ func handleApproveSubmission(subRepo *submissions.Repository, postRepo *postings
 	}
 }
 
+// submissionOverrides carries the reviewer's corrections for an approval.
+// Empty strings mean "keep whatever the pipeline extracted".
+type submissionOverrides struct {
+	Field           string
+	OpportunityType string
+	Title           string
+	Company         string
+	Location        string
+}
+
 // createPostingFromSubmission turns an approved submission into a
 // postings row. If an identical posting already exists (same
 // fingerprint — e.g. a scrape captured the same job first) its id is
@@ -314,11 +370,11 @@ func handleApproveSubmission(subRepo *submissions.Repository, postRepo *postings
 // returns no id on conflict (pgx.ErrNoRows), which we handle by
 // looking up the existing row and merging.
 //
-// fieldOverride and opportunityTypeOverride are optional reviewer-supplied
-// values that take precedence over whatever Gemini originally extracted.
-// They are validated against the taxonomy before use.
-func createPostingFromSubmission(ctx context.Context, postRepo *postings.Repository, sub *submissions.Submission, fieldOverride, opportunityTypeOverride string) (int64, bool, error) {
-	p, ok := submissionToPosting(sub, fieldOverride, opportunityTypeOverride)
+// The overrides are optional reviewer-supplied values that take precedence
+// over whatever Gemini originally extracted. The taxonomy values are
+// validated before use.
+func createPostingFromSubmission(ctx context.Context, postRepo *postings.Repository, sub *submissions.Submission, overrides submissionOverrides) (int64, bool, error) {
+	p, ok := submissionToPosting(sub, overrides)
 	if !ok {
 		return 0, false, fmt.Errorf("submission %d has no usable title to build a posting from", sub.ID)
 	}
@@ -357,9 +413,10 @@ func createPostingFromSubmission(ctx context.Context, postRepo *postings.Reposit
 // exactly what the reviewer saw), degrading to raw_text heuristics
 // for text-only submissions. ok=false when there's not even a title.
 //
-// fieldOverride and opportunityTypeOverride are optional reviewer-supplied
-// values validated against the taxonomy before use.
-func submissionToPosting(sub *submissions.Submission, fieldOverride, opportunityTypeOverride string) (postings.Posting, bool) {
+// The reviewer overrides take precedence over the extracted values. Title,
+// company and location are taken verbatim when supplied; the taxonomy values
+// are validated before use.
+func submissionToPosting(sub *submissions.Submission, overrides submissionOverrides) (postings.Posting, bool) {
 	var fields vision.ExtractedFields
 	if len(sub.ParsedFields) > 0 {
 		if err := json.Unmarshal(sub.ParsedFields, &fields); err != nil {
@@ -374,6 +431,10 @@ func submissionToPosting(sub *submissions.Submission, fieldOverride, opportunity
 	title := strings.TrimSpace(fields.Title)
 	if title == "" && raw != "" {
 		title = firstLine(raw)
+	}
+	// The reviewer's title wins when they typed one.
+	if overrideTitle := strings.TrimSpace(overrides.Title); overrideTitle != "" {
+		title = overrideTitle
 	}
 	if title == "" {
 		return postings.Posting{}, false
@@ -395,24 +456,33 @@ func submissionToPosting(sub *submissions.Submission, fieldOverride, opportunity
 	// Resolve field: reviewer override takes precedence, then Gemini's
 	// extracted value. Both are validated against the taxonomy.
 	field := ""
-	if fieldOverride != "" && taxonomy.IsValidField(fieldOverride) {
-		field = fieldOverride
+	if overrides.Field != "" && taxonomy.IsValidField(overrides.Field) {
+		field = overrides.Field
 	} else if taxonomy.IsValidField(fields.Field) {
 		field = fields.Field
 	}
 
 	opportunityType := ""
-	if opportunityTypeOverride != "" && taxonomy.IsValidOpportunityType(opportunityTypeOverride) {
-		opportunityType = opportunityTypeOverride
+	if overrides.OpportunityType != "" && taxonomy.IsValidOpportunityType(overrides.OpportunityType) {
+		opportunityType = overrides.OpportunityType
 	} else if taxonomy.IsValidOpportunityType(fields.OpportunityType) {
 		opportunityType = fields.OpportunityType
+	}
+
+	company := strings.TrimSpace(fields.Company)
+	if overrideCompany := strings.TrimSpace(overrides.Company); overrideCompany != "" {
+		company = overrideCompany
+	}
+	location := strings.TrimSpace(fields.Location)
+	if overrideLocation := strings.TrimSpace(overrides.Location); overrideLocation != "" {
+		location = overrideLocation
 	}
 
 	locType := postings.LocationUnknown // crowd posts don't declare it
 	p := postings.Posting{
 		Title:        title,
-		CompanyName:  strings.TrimSpace(fields.Company),
-		Location:     strings.TrimSpace(fields.Location),
+		CompanyName:  company,
+		Location:     location,
 		LocationType: &locType,
 		SkillTags:    fields.SkillTags,
 		Description:  &description,
@@ -471,4 +541,102 @@ func handleRejectSubmission(repo *submissions.Repository) http.HandlerFunc {
 // pathID parses the {id} URL parameter as an int64.
 func pathID(req *http.Request) (int64, error) {
 	return strconv.ParseInt(chi.URLParam(req, "id"), 10, 64)
+}
+
+// safeUploadPath resolves a stored image path and guarantees it stays inside
+// uploadDir. Submission rows are written by us, but treating the stored path
+// as untrusted means a corrupted/forged row can never read files outside the
+// uploads directory (path traversal guard).
+func safeUploadPath(imagePath string) (string, error) {
+	if strings.TrimSpace(imagePath) == "" {
+		return "", errors.New("empty image path")
+	}
+
+	absDir, err := filepath.Abs(uploadDir)
+	if err != nil {
+		return "", err
+	}
+	absPath, err := filepath.Abs(imagePath)
+	if err != nil {
+		return "", err
+	}
+
+	rel, err := filepath.Rel(absDir, absPath)
+	if err != nil {
+		return "", err
+	}
+	if rel == ".." ||
+		strings.HasPrefix(rel, ".."+string(os.PathSeparator)) ||
+		filepath.IsAbs(rel) {
+		return "", errors.New("image path escapes the upload directory")
+	}
+	return absPath, nil
+}
+
+// handleSubmissionImage implements GET /admin/submissions/{id}/image.
+// Reviewers/admins need to see the original screenshot next to the extracted
+// fields, otherwise the queue is just a text list. Served with a sniffed
+// content type because uploads are stored with a fixed .jpg name regardless
+// of the actual image format.
+func handleSubmissionImage(repo *submissions.Repository) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		id, err := pathID(req)
+		if err != nil {
+			http.Error(w, "invalid submission id", http.StatusBadRequest)
+			return
+		}
+
+		sub, err := repo.Find(req.Context(), id)
+		if errors.Is(err, submissions.ErrNotFound) {
+			http.Error(w, "submission not found", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			log.Printf("submission image: finding %d: %v", id, err)
+			http.Error(w, "could not load submission", http.StatusInternalServerError)
+			return
+		}
+		if sub.ImagePath == nil {
+			http.Error(w, "submission has no image", http.StatusNotFound)
+			return
+		}
+
+		path, err := safeUploadPath(*sub.ImagePath)
+		if err != nil {
+			log.Printf("submission image: rejecting path %q: %v", *sub.ImagePath, err)
+			http.Error(w, "image not available", http.StatusForbidden)
+			return
+		}
+
+		f, err := os.Open(path)
+		if errors.Is(err, os.ErrNotExist) {
+			http.Error(w, "image not found", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			log.Printf("submission image: opening %q: %v", path, err)
+			http.Error(w, "could not read image", http.StatusInternalServerError)
+			return
+		}
+		defer f.Close()
+
+		info, err := f.Stat()
+		if err != nil || info.IsDir() {
+			http.Error(w, "image not found", http.StatusNotFound)
+			return
+		}
+
+		head := make([]byte, 512)
+		n, _ := f.Read(head)
+		contentType := http.DetectContentType(head[:n])
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			log.Printf("submission image: rewinding %q: %v", path, err)
+			http.Error(w, "could not read image", http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Cache-Control", "private, max-age=300")
+		http.ServeContent(w, req, info.Name(), info.ModTime(), f)
+	}
 }

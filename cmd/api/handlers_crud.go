@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/SaiCanCode/scoutship/internal/auth"
+	"github.com/SaiCanCode/scoutship/internal/taxonomy"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -34,13 +35,16 @@ func decodeJSONBody(w http.ResponseWriter, req *http.Request, dst any) bool {
 
 // savedSearchInput maps 1:1 onto the saved_searches columns from
 // migration 0001 (role_query, location_query, skill_tags,
-// deadline_window_days, frequency).
+// deadline_window_days, frequency) plus the taxonomy columns added by
+// migration 0019 (field, opportunity_type).
 type savedSearchInput struct {
 	RoleQuery          string   `json:"role_query"`
 	LocationQuery      string   `json:"location_query"`
 	SkillTags          []string `json:"skill_tags"`
 	DeadlineWindowDays *int     `json:"deadline_window_days"`
 	Frequency          string   `json:"frequency"`
+	Field              string   `json:"field"`
+	OpportunityType    string   `json:"opportunity_type"`
 }
 
 func handleCreateSavedSearch(pool *pgxpool.Pool) http.HandlerFunc {
@@ -58,15 +62,26 @@ func handleCreateSavedSearch(pool *pgxpool.Pool) http.HandlerFunc {
 
 		in.RoleQuery = strings.TrimSpace(in.RoleQuery)
 		in.LocationQuery = strings.TrimSpace(in.LocationQuery)
-		if in.RoleQuery == "" && in.LocationQuery == "" && len(in.SkillTags) == 0 {
-			http.Error(w, "at least one of role_query, location_query, or skill_tags is required", http.StatusBadRequest)
+		in.Field = strings.TrimSpace(in.Field)
+		in.OpportunityType = strings.TrimSpace(in.OpportunityType)
+		if in.RoleQuery == "" && in.LocationQuery == "" && len(in.SkillTags) == 0 &&
+			in.Field == "" && in.OpportunityType == "" {
+			http.Error(w, "at least one of field, opportunity_type, location_query, role_query, or skill_tags is required", http.StatusBadRequest)
+			return
+		}
+		if in.Field != "" && !taxonomy.IsValidField(in.Field) {
+			http.Error(w, "field is not a known taxonomy value", http.StatusBadRequest)
+			return
+		}
+		if in.OpportunityType != "" && !taxonomy.IsValidOpportunityType(in.OpportunityType) {
+			http.Error(w, "opportunity_type is not a known taxonomy value", http.StatusBadRequest)
 			return
 		}
 		if in.Frequency == "" {
 			in.Frequency = "daily" // column default is a CHECK either way
 		}
-		if in.Frequency != "daily" && in.Frequency != "weekly" {
-			http.Error(w, "frequency must be daily or weekly", http.StatusBadRequest)
+		if in.Frequency != "daily" && in.Frequency != "weekly" && in.Frequency != "paused" {
+			http.Error(w, "frequency must be daily, weekly or paused", http.StatusBadRequest)
 			return
 		}
 		if in.DeadlineWindowDays != nil && (*in.DeadlineWindowDays < 1 || *in.DeadlineWindowDays > 365) {
@@ -78,11 +93,12 @@ func handleCreateSavedSearch(pool *pgxpool.Pool) http.HandlerFunc {
 		err := pool.QueryRow(req.Context(), `
 			INSERT INTO saved_searches
 				(user_id, role_query, location_query, skill_tags,
-				 deadline_window_days, frequency)
-			VALUES ($1, $2, $3, $4, $5, $6)
+				 deadline_window_days, frequency, field, opportunity_type)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 			RETURNING id
 		`, userID, nullIfEmpty(in.RoleQuery), nullIfEmpty(in.LocationQuery),
 			in.SkillTags, in.DeadlineWindowDays, in.Frequency,
+			nullIfEmpty(in.Field), nullIfEmpty(in.OpportunityType),
 		).Scan(&id)
 		if err != nil {
 			log.Printf("saved-searches: insert: %v", err)
@@ -229,13 +245,15 @@ func nullIfEmpty(s string) any {
 // savedSearchRow is the JSON shape for saved-search CRUD responses.
 // RoleQuery/LocationQuery are pointers because the columns are NULLable.
 type savedSearchRow struct {
-	ID                int64     `json:"id"`
-	RoleQuery         *string   `json:"role_query,omitempty"`
-	LocationQuery     *string   `json:"location_query,omitempty"`
-	SkillTags         []string  `json:"skill_tags"`
+	ID                 int64    `json:"id"`
+	RoleQuery          *string  `json:"role_query,omitempty"`
+	LocationQuery      *string  `json:"location_query,omitempty"`
+	SkillTags          []string `json:"skill_tags"`
 	DeadlineWindowDays *int     `json:"deadline_window_days,omitempty"`
-	Frequency         string    `json:"frequency"`
-	CreatedAt         string    `json:"created_at"`
+	Frequency          string   `json:"frequency"`
+	Field              *string  `json:"field,omitempty"`
+	OpportunityType    *string  `json:"opportunity_type,omitempty"`
+	CreatedAt          string   `json:"created_at"`
 }
 
 // handleListSavedSearches implements GET /saved-searches — returns the
@@ -251,7 +269,8 @@ func handleListSavedSearches(pool *pgxpool.Pool) http.HandlerFunc {
 
 		rows, err := pool.Query(req.Context(), `
 			SELECT id, role_query, location_query, skill_tags,
-			       deadline_window_days, frequency, created_at
+			       deadline_window_days, frequency, field, opportunity_type,
+			       created_at
 			FROM saved_searches
 			WHERE user_id = $1 AND is_active = TRUE
 			ORDER BY created_at DESC
@@ -267,7 +286,8 @@ func handleListSavedSearches(pool *pgxpool.Pool) http.HandlerFunc {
 			var s savedSearchRow
 		var createdAt time.Time
 		if err := rows.Scan(&s.ID, &s.RoleQuery, &s.LocationQuery,
-			&s.SkillTags, &s.DeadlineWindowDays, &s.Frequency, &createdAt); err != nil {
+			&s.SkillTags, &s.DeadlineWindowDays, &s.Frequency,
+			&s.Field, &s.OpportunityType, &createdAt); err != nil {
 			http.Error(w, "scan error: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -283,11 +303,16 @@ func handleListSavedSearches(pool *pgxpool.Pool) http.HandlerFunc {
 
 // savedSearchPatchInput is the request body for PATCH /saved-searches/{id}.
 type savedSearchPatchInput struct {
-	RoleQuery         *string `json:"role_query"`
-	LocationQuery     *string `json:"location_query"`
-	SkillTags         []string `json:"skill_tags"`
-	DeadlineWindowDays *int    `json:"deadline_window_days"`
-	Frequency         *string  `json:"frequency"`
+	RoleQuery          *string  `json:"role_query"`
+	LocationQuery      *string  `json:"location_query"`
+	SkillTags          []string `json:"skill_tags"`
+	DeadlineWindowDays *int     `json:"deadline_window_days"`
+	Frequency          *string  `json:"frequency"`
+	Field              *string  `json:"field"`
+	OpportunityType    *string  `json:"opportunity_type"`
+	// IsActive restores a soft-deleted search. The Undo action in the
+	// delete toast uses it to bring an alert back.
+	IsActive *bool `json:"is_active"`
 }
 
 // handlePatchSavedSearch implements PATCH /saved-searches/{id} — updates
@@ -315,9 +340,9 @@ func handlePatchSavedSearch(pool *pgxpool.Pool) http.HandlerFunc {
 		// Validate frequency if present.
 		if in.Frequency != nil {
 			switch *in.Frequency {
-			case "daily", "weekly":
+			case "daily", "weekly", "paused":
 			default:
-				http.Error(w, "frequency must be daily or weekly", http.StatusBadRequest)
+				http.Error(w, "frequency must be daily, weekly or paused", http.StatusBadRequest)
 				return
 			}
 		}
@@ -327,6 +352,15 @@ func handlePatchSavedSearch(pool *pgxpool.Pool) http.HandlerFunc {
 				http.Error(w, "deadline_window_days must be between 1 and 365", http.StatusBadRequest)
 				return
 			}
+		}
+		// Validate the taxonomy values if present.
+		if in.Field != nil && *in.Field != "" && !taxonomy.IsValidField(*in.Field) {
+			http.Error(w, "field is not a known taxonomy value", http.StatusBadRequest)
+			return
+		}
+		if in.OpportunityType != nil && *in.OpportunityType != "" && !taxonomy.IsValidOpportunityType(*in.OpportunityType) {
+			http.Error(w, "opportunity_type is not a known taxonomy value", http.StatusBadRequest)
+			return
 		}
 
 		// Build the UPDATE dynamically based on which fields are present.
@@ -355,6 +389,15 @@ func handlePatchSavedSearch(pool *pgxpool.Pool) http.HandlerFunc {
 		if in.Frequency != nil {
 			addSet("frequency", *in.Frequency)
 		}
+		if in.Field != nil {
+			addSet("field", nullIfEmpty(*in.Field))
+		}
+		if in.OpportunityType != nil {
+			addSet("opportunity_type", nullIfEmpty(*in.OpportunityType))
+		}
+		if in.IsActive != nil {
+			addSet("is_active", *in.IsActive)
+		}
 
 		if len(setClauses) == 0 {
 			http.Error(w, "no fields to update", http.StatusBadRequest)
@@ -366,13 +409,15 @@ func handlePatchSavedSearch(pool *pgxpool.Pool) http.HandlerFunc {
 			` WHERE id = $` + strconv.Itoa(argIdx) +
 			` AND user_id = $` + strconv.Itoa(argIdx+1) +
 			` RETURNING id, role_query, location_query, skill_tags,
-			       deadline_window_days, frequency, created_at`
+			       deadline_window_days, frequency, field, opportunity_type,
+			       created_at`
 
 		var s savedSearchRow
 		var createdAt time.Time
 		err = pool.QueryRow(req.Context(), q, args...).Scan(
 			&s.ID, &s.RoleQuery, &s.LocationQuery, &s.SkillTags,
-			&s.DeadlineWindowDays, &s.Frequency, &createdAt,
+			&s.DeadlineWindowDays, &s.Frequency, &s.Field,
+			&s.OpportunityType, &createdAt,
 		)
 		if err == pgx.ErrNoRows {
 			http.Error(w, "saved search not found", http.StatusNotFound)
@@ -390,6 +435,11 @@ func handlePatchSavedSearch(pool *pgxpool.Pool) http.HandlerFunc {
 // handleDeleteSavedSearch implements DELETE /saved-searches/{id} — deletes
 // the caller's own saved search. Returns 404 for both not-found and
 // not-owned (enumeration-safe).
+//
+// The row is deactivated rather than removed, so the Undo action in the
+// toast can bring it back with the same id and settings. The list query
+// only returns active searches, so a deleted search disappears from the
+// alert list exactly as a hard delete would.
 func handleDeleteSavedSearch(pool *pgxpool.Pool) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		userID, ok := auth.UserIDFromContext(req.Context())
@@ -405,8 +455,9 @@ func handleDeleteSavedSearch(pool *pgxpool.Pool) http.HandlerFunc {
 		}
 
 		tag, err := pool.Exec(req.Context(), `
-			DELETE FROM saved_searches
-			WHERE id = $1 AND user_id = $2
+			UPDATE saved_searches
+			SET is_active = FALSE
+			WHERE id = $1 AND user_id = $2 AND is_active = TRUE
 		`, id, userID)
 		if err != nil {
 			http.Error(w, "could not delete saved search", http.StatusInternalServerError)

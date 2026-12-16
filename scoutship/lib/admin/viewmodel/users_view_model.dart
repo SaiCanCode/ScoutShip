@@ -23,31 +23,42 @@ class UsersViewModel extends ChangeNotifier {
 
     try {
       _users = await _admin.listUsers();
-    } catch (e) {
-      _error = e.toString();
+    } catch (_) {
+      // Raw exception text never reaches the screen.
+      _error = 'We could not load the user list. Check your connection and try again.';
     } finally {
       _loading = false;
       notifyListeners();
     }
   }
 
-  Future<void> updateRole(AdminUser user, String role, bool canRepost) async {
+  Future<bool> updateRole(
+    AdminUser user,
+    String role,
+    bool canRepost,
+  ) async {
     _loading = true;
     _error = null;
     notifyListeners();
 
     try {
-      await _admin.updateUserRole(id: user.id, role: role, canRepost: canRepost);
+      await _admin.updateUserRole(
+        id: user.id,
+        role: role,
+        canRepost: canRepost,
+      );
       _lastAction = '${user.email} is now $role.';
       await load();
-    } catch (e) {
-      _error = e.toString();
+      return true;
+    } catch (_) {
+      _error = 'We could not update that role. Try again in a moment.';
       _loading = false;
       notifyListeners();
+      return false;
     }
   }
 
-  Future<void> deleteUser(AdminUser user) async {
+  Future<bool> deleteUser(AdminUser user) async {
     _loading = true;
     _error = null;
     notifyListeners();
@@ -56,10 +67,12 @@ class UsersViewModel extends ChangeNotifier {
       await _admin.deleteUser(user.id);
       _lastAction = '${user.email} was deleted.';
       await load();
-    } catch (e) {
-      _error = e.toString();
+      return true;
+    } catch (_) {
+      _error = 'We could not delete that account. Try again in a moment.';
       _loading = false;
       notifyListeners();
+      return false;
     }
   }
 }

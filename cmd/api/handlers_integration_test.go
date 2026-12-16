@@ -128,6 +128,10 @@ func setUpTestSchema(t *testing.T) *pgxpool.Pool {
 		"0016_submission_note.up.sql",
 		"0017_feedback.up.sql",
 		"0018_saved_search_created_at.up.sql",
+		"0019_saved_search_taxonomy.up.sql",
+		"0020_saved_search_paused.up.sql",
+		"0021_pending_alert_uniqueness.up.sql",
+		"0022_alert_delivery_and_digest.up.sql",
 	}
 	migrationDir := filepath.Join(moduleRoot(), "internal", "db", "migrations")
 	for _, m := range migrations {

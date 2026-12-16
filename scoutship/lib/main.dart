@@ -4,6 +4,7 @@ import 'package:scoutship/core/theme/app_theme.dart';
 import 'package:scoutship/features/auth/view/login_screen.dart';
 import 'package:scoutship/features/auth/viewmodel/login_view_model.dart';
 import 'package:scoutship/features/feedback/view/feedback_screen.dart';
+import 'package:scoutship/features/feedback/viewmodel/feedback_view_model.dart';
 import 'package:scoutship/features/interests/view/interests_screen.dart';
 import 'package:scoutship/home/home_screen.dart';
 
@@ -42,8 +43,11 @@ class MyApp extends StatelessWidget {
       ),
       routes: {
         '/home': (context) => HomeScreen(di: di),
+        '/login': (context) =>
+            LoginScreen(viewModel: LoginViewModel(di.authHandler)),
         '/interests': (context) => InterestsScreen(di: di),
-        '/feedback': (context) => FeedbackScreen(di: di),
+        '/feedback': (context) =>
+            FeedbackScreen(viewModel: FeedbackViewModel(di.feedbackHandler)),
       },
     );
   }

@@ -23,6 +23,8 @@ class AlertsHandler {
     String? locationQuery,
     List<String>? skillTags,
     String frequency = 'daily',
+    String? field,
+    String? opportunityType,
   }) async {
     final response = await _api.dio.post(
       '/saved-searches',
@@ -33,6 +35,9 @@ class AlertsHandler {
           'location_query': locationQuery,
         if (skillTags != null && skillTags.isNotEmpty)
           'skill_tags': skillTags,
+        if (field != null && field.isNotEmpty) 'field': field,
+        if (opportunityType != null && opportunityType.isNotEmpty)
+          'opportunity_type': opportunityType,
         'frequency': frequency,
       },
     );
@@ -51,6 +56,9 @@ class AlertsHandler {
     List<String>? skillTags,
     int? deadlineWindowDays,
     String? frequency,
+    String? field,
+    String? opportunityType,
+    bool? isActive,
   }) async {
     final data = <String, dynamic>{};
     if (roleQuery != null) data['role_query'] = roleQuery;
@@ -58,6 +66,9 @@ class AlertsHandler {
     if (skillTags != null) data['skill_tags'] = skillTags;
     if (deadlineWindowDays != null) data['deadline_window_days'] = deadlineWindowDays;
     if (frequency != null) data['frequency'] = frequency;
+    if (field != null) data['field'] = field;
+    if (opportunityType != null) data['opportunity_type'] = opportunityType;
+    if (isActive != null) data['is_active'] = isActive;
 
     final response = await _api.dio.patch(
       '/saved-searches/$id',
@@ -71,6 +82,8 @@ class AlertsHandler {
     }
   }
 
+  /// Deactivates a saved search. The row is kept so the Undo action in the
+  /// delete toast can restore it.
   Future<void> delete(int id) async {
     final response = await _api.dio.delete('/saved-searches/$id');
     if (response.statusCode != 200) {
@@ -78,17 +91,14 @@ class AlertsHandler {
     }
   }
 
-  Future<int> createSavedSearch({
-    String? roleQuery,
-    String? locationQuery,
-    List<String>? skillTags,
-    String frequency = 'daily',
-  }) async {
-    return create(
-      roleQuery: roleQuery,
-      locationQuery: locationQuery,
-      skillTags: skillTags,
-      frequency: frequency,
+  /// Brings a deleted saved search back.
+  Future<void> restore(int id) async {
+    final response = await _api.dio.patch(
+      '/saved-searches/$id',
+      data: const {'is_active': true},
     );
+    if (response.statusCode != 200) {
+      throw Exception('Failed to restore saved search');
+    }
   }
 }
