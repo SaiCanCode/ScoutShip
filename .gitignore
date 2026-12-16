@@ -5,12 +5,11 @@ vendor/
 
 # Uploaded submission screenshots (user data, never commit)
 uploads/
-docs/
-tests/
-# docs/ and assets/ used to be ignored here. That silently excluded the
-# bundled fonts (the app renders with fallback glyphs without them) and every
-# report written after the initial commit. They are project content, not build
-# output, so only build output and secrets are ignored below.
+
+# docs/, assets/ and tests/ are project content, not build output. Ignoring
+# them here removes the fonts (the app renders fallback glyphs without them),
+# the golden screenshots and every report from version control. Only build
+# output, local secrets and uploads are ignored below.
 
 # Local secrets (never commit) — but keep the generator utility itself
 /secrets/*
