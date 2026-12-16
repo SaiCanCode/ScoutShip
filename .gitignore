@@ -14,3 +14,6 @@ uploads/
 # Local secrets (never commit) — but keep the generator utility itself
 /secrets/*
 !/secrets/*.go
+
+# Project documentation stays local only (not on GitHub)
+docs/
