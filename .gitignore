@@ -17,3 +17,6 @@ uploads/
 
 # Project documentation stays local only (not on GitHub)
 docs/
+
+# Golden test failure diffs — temporary artifacts from --update-goldens runs
+scoutship/test/golden/failures/

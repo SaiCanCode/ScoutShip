@@ -6,18 +6,19 @@ import 'package:scoutship/core/widgets/brand_mark.dart';
 import 'package:scoutship/core/widgets/scout_button.dart';
 import 'package:scoutship/core/widgets/scout_field.dart';
 import 'package:scoutship/core/widgets/scout_tags.dart';
-import 'package:scoutship/core/widgets/scout_toast.dart';
+import 'package:scoutship/features/auth/view/otp_screen.dart';
 import 'package:scoutship/features/auth/viewmodel/login_view_model.dart';
+import 'package:scoutship/features/auth/viewmodel/otp_view_model.dart';
 
-/// Login: email-only entry point into Scoutship (specification section 7.1).
+/// Login step 1: email entry (specification section 7.1).
 ///
 /// A 420 px column centred on the screen: the logo mark and name, the
-/// headline, a wrapping row of the four type tags, one line saying no
-/// password is needed, the email field, and a full-width Continue button.
+/// headline, a wrapping row of the four type tags, one line explaining the
+/// code flow, the email field, and a full-width "Send code" button.
 ///
 /// Enter submits. Invalid input shows the error under the field and keeps
-/// focus there. While signing in the button reads "Signing in…" and is
-/// disabled.
+/// focus there. While sending the button reads "Sending…" and is disabled.
+/// On success the screen navigates to the OTP entry screen.
 class LoginScreen extends StatefulWidget {
   final LoginViewModel viewModel;
 
@@ -39,19 +40,21 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _submit() async {
-    final ok = await widget.viewModel.login();
+    final ok = await widget.viewModel.sendCode();
     if (!mounted) return;
     if (!ok) {
-      // The error sits under the field, so the caret goes back there too.
       _emailFocus.requestFocus();
       return;
     }
-    showScoutToast(
-      context,
-      widget.viewModel.email,
-      title: 'Welcome back',
+    if (!mounted) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => OtpScreen(
+          viewModel: OtpViewModel(widget.viewModel.authHandler),
+          email: widget.viewModel.email,
+        ),
+      ),
     );
-    Navigator.of(context).pushReplacementNamed('/home');
   }
 
   @override
@@ -124,9 +127,10 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                           const SizedBox(height: AppSpace.s28),
 
-                          // 4. One line in secondary text.
+                          // 4. One line in secondary text explaining the code flow.
                           Text(
-                            'No password needed. Enter your email and you are in.',
+                            'A one-time code will be sent to your inbox. '
+                            'No password needed.',
                             textAlign: TextAlign.center,
                             style: theme.textTheme.bodyMedium?.copyWith(
                               color: AppTheme.textSecondary,
@@ -156,8 +160,8 @@ class _LoginScreenState extends State<LoginScreen> {
                           // 6. Primary full-width button.
                           ScoutButton(
                             label: widget.viewModel.loading
-                                ? 'Signing in.'
-                                : 'Continue',
+                                ? 'Sending…'
+                                : 'Send code',
                             expand: true,
                             loading: widget.viewModel.loading,
                             onPressed:

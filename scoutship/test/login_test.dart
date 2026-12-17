@@ -11,8 +11,15 @@ class _FakeAuthHandler implements AuthHandler {
   final Object? failWith;
 
   @override
-  Future<void> login(String email) async {
+  Future<bool> sendCode(String email) async {
     if (failWith != null) throw failWith!;
+    return true;
+  }
+
+  @override
+  Future<bool> verifyCode(String email, String code) async {
+    if (failWith != null) throw failWith!;
+    return true;
   }
 
   @override
@@ -32,14 +39,16 @@ Widget _app(AuthHandler handler) {
 }
 
 void main() {
-  testWidgets('successful login navigates to home', (tester) async {
+  testWidgets('successful send-code navigates to OTP screen',
+      (tester) async {
     await tester.pumpWidget(_app(_FakeAuthHandler()));
 
     await tester.enterText(find.byType(TextField), 'someone@example.com');
-    await tester.tap(find.text('Continue'));
+    await tester.tap(find.text('Send code'));
     await tester.pumpAndSettle();
 
-    expect(find.text('HOME_SCREEN'), findsOneWidget);
+    expect(find.text('Enter your code'), findsOneWidget);
+    expect(find.text('HOME_SCREEN'), findsNothing);
   });
 
   testWidgets('invalid email shows an error and stays on login',
@@ -47,7 +56,7 @@ void main() {
     await tester.pumpWidget(_app(_FakeAuthHandler()));
 
     await tester.enterText(find.byType(TextField), 'not-an-email');
-    await tester.tap(find.text('Continue'));
+    await tester.tap(find.text('Send code'));
     await tester.pumpAndSettle();
 
     expect(find.text('Enter a valid email, like you@example.com.'),
@@ -58,13 +67,13 @@ void main() {
   testWidgets('connection failure shows a readable error', (tester) async {
     await tester.pumpWidget(_app(_FakeAuthHandler(
       failWith: DioException(
-        requestOptions: RequestOptions(path: '/auth/login'),
+        requestOptions: RequestOptions(path: '/auth/send-code'),
         type: DioExceptionType.connectionError,
       ),
     )));
 
     await tester.enterText(find.byType(TextField), 'someone@example.com');
-    await tester.tap(find.text('Continue'));
+    await tester.tap(find.text('Send code'));
     await tester.pumpAndSettle();
 
     expect(
@@ -74,12 +83,12 @@ void main() {
     expect(find.text('HOME_SCREEN'), findsNothing);
   });
 
-  testWidgets('the screen explains that no password is needed',
+  testWidgets('the screen explains that a code is sent to your inbox',
       (tester) async {
     await tester.pumpWidget(_app(_FakeAuthHandler()));
 
     expect(
-      find.text('No password needed. Enter your email and you are in.'),
+      find.textContaining('one-time code will be sent to your inbox'),
       findsOneWidget,
     );
     expect(find.text('Email'), findsOneWidget);

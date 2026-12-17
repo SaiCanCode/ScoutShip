@@ -299,7 +299,10 @@ class _ShellBody extends StatelessWidget {
 /// not an error.
 class _FakeAuthHandler implements AuthHandler {
   @override
-  Future<void> login(String email) async {}
+  Future<bool> sendCode(String email) async => true;
+
+  @override
+  Future<bool> verifyCode(String email, String code) async => true;
 
   @override
   Future<bool> isLoggedIn() async => false;

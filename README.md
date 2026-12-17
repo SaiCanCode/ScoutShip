@@ -56,13 +56,7 @@ alerts.
 
 ---
 
-<<<<<<< HEAD
-Early build. The database schema, authentication/role system, and
-scraping scaffold are in place; the submission, review, and alert-sending
-endpoints are still being implemented. 
-=======
 ## Tech stack
->>>>>>> b53d923 (feat: Add backend completion spec endpoints + Flutter app (interests, browse, alerts, feedback))
 
 | Layer | Technology |
 |---|---|
@@ -77,9 +71,6 @@ endpoints are still being implemented.
 
 ## Quick start
 
-<<<<<<< HEAD
-TBD
-=======
 ### Prerequisites
 
 - Go 1.26+
@@ -253,4 +244,3 @@ Detailed plans and status: [`docs/BACKEND_STATUS_UPDATE.md`](docs/BACKEND_STATUS
 - **Email alerts are not implemented** — the worker marks alert rows without sending (fixed in Phase 0), and no mail provider is wired (Phase 1).
 - **`POST /auth/login` is not rate-limited** — recommended before enabling production email.
 - **`POST /submissions` image upload** — works on all platforms (web reads the image as bytes via `XFile.readAsBytes()`).
->>>>>>> b53d923 (feat: Add backend completion spec endpoints + Flutter app (interests, browse, alerts, feedback))

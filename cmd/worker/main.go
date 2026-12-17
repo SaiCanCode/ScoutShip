@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -53,35 +54,12 @@ func main() {
 
 	scrapeJob := func() {
 		log.Println("scrape job: starting")
-		// Captured before the fetch: the watermark becomes this instant, so
-		// anything inserted while the scrape runs is still newer than it and
-		// is picked up next time instead of being lost.
-		jobStart := time.Now().UTC()
-
-		results, err := jobbermanClient.Fetch(ctx)
+		inserted, matched, err := runScrapeJob(ctx, jobbermanClient, postingsRepo, alertsRepo)
 		if err != nil {
-			log.Printf("scrape job: jobberman fetch failed: %v", err)
+			log.Printf("scrape job: %v", err)
 			return
 		}
-		var inserted int
-		for _, p := range results {
-			id, err := postingsRepo.Upsert(ctx, p)
-			if err != nil {
-				log.Printf("scrape job: upsert failed for %q: %v", p.Title, err)
-				continue
-			}
-			if id != 0 {
-				inserted++
-			}
-		}
-		log.Printf("scrape job: done, %d new postings out of %d fetched", inserted, len(results))
-
-		matched, err := alertsRepo.EnqueueMatches(ctx, jobStart)
-		if err != nil {
-			log.Printf("scrape job: enqueue matches failed: %v", err)
-			return
-		}
-		log.Printf("scrape job: enqueued %d alert matches", matched)
+		log.Printf("scrape job: done, %d new postings, %d alert matches", inserted, matched)
 	}
 
 	dispatchJob := func() {
@@ -105,4 +83,36 @@ func main() {
 	log.Println("worker starting, cron scheduled")
 	c.Start()
 	select {}
+}
+
+// runScrapeJob executes one scrape cycle: fetch listings via the Apify client,
+// upsert postings into the database, then enqueue alert matches for saved
+// searches. Extracted from main's scrapeJob closure so it can be tested
+// end-to-end against a real database and a mock Apify server.
+func runScrapeJob(ctx context.Context, client *jobberman.Client, postingsRepo *postings.Repository, alertsRepo *alerts.Repository) (inserted, matched int, err error) {
+	// Captured before the fetch: the watermark becomes this instant, so
+	// anything inserted while the scrape runs is still newer than it and
+	// is picked up next time instead of being lost.
+	jobStart := time.Now().UTC()
+
+	results, err := client.Fetch(ctx)
+	if err != nil {
+		return 0, 0, fmt.Errorf("jobberman fetch: %w", err)
+	}
+	for _, p := range results {
+		id, err := postingsRepo.Upsert(ctx, p)
+		if err != nil {
+			log.Printf("scrape job: upsert failed for %q: %v", p.Title, err)
+			continue
+		}
+		if id != 0 {
+			inserted++
+		}
+	}
+	var matchedCount int64
+	matchedCount, err = alertsRepo.EnqueueMatches(ctx, jobStart)
+	if err != nil {
+		return inserted, 0, fmt.Errorf("enqueue matches: %w", err)
+	}
+	return inserted, int(matchedCount), nil
 }

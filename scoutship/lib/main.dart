@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:scoutship/core/di/injection_container.dart';
 import 'package:scoutship/core/theme/app_theme.dart';
 import 'package:scoutship/features/auth/view/login_screen.dart';
+import 'package:scoutship/features/auth/view/otp_screen.dart';
 import 'package:scoutship/features/auth/viewmodel/login_view_model.dart';
+import 'package:scoutship/features/auth/viewmodel/otp_view_model.dart';
 import 'package:scoutship/features/feedback/view/feedback_screen.dart';
 import 'package:scoutship/features/feedback/viewmodel/feedback_view_model.dart';
 import 'package:scoutship/features/interests/view/interests_screen.dart';
@@ -45,6 +47,10 @@ class MyApp extends StatelessWidget {
         '/home': (context) => HomeScreen(di: di),
         '/login': (context) =>
             LoginScreen(viewModel: LoginViewModel(di.authHandler)),
+        '/otp': (context) => OtpScreen(
+              viewModel: OtpViewModel(di.authHandler),
+              email: ModalRoute.of(context)?.settings.arguments as String,
+            ),
         '/interests': (context) => InterestsScreen(di: di),
         '/feedback': (context) =>
             FeedbackScreen(viewModel: FeedbackViewModel(di.feedbackHandler)),

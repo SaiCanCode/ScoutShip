@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/SaiCanCode/scoutship/internal/auth"
+	"github.com/go-chi/httprate"
 )
 
 // TestSubmissionRateLimit verifies that the 6th /submissions call within an
@@ -119,5 +120,39 @@ func TestRateLimitKeyedByRealUserNotAnonymous(t *testing.T) {
 	limited.ServeHTTP(w, req)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("user B request: expected 201, got %d", w.Code)
+	}
+}
+
+// TestLoginRateLimit verifies that /auth/login is IP-rate-limited: the 6th
+// rapid POST from the same IP returns 429. Login is not authenticated, so
+// httprate.LimitByIP keys on the request's remote address, not a user ID.
+func TestLoginRateLimit(t *testing.T) {
+	// 5 requests per minute per IP — small window for a fast unit test.
+	limiter := httprate.LimitByIP(5, time.Minute)
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"token":"fake"}`))
+	})
+	limited := limiter(handler)
+
+	// First 5 requests from the same IP should all succeed.
+	for i := 0; i < 5; i++ {
+		req := httptest.NewRequest("POST", "/auth/login", nil)
+		req.RemoteAddr = "10.0.0.1:12345"
+		w := httptest.NewRecorder()
+		limited.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("request %d: expected 200, got %d", i+1, w.Code)
+		}
+	}
+
+	// 6th request from the same IP within the same minute → 429.
+	req := httptest.NewRequest("POST", "/auth/login", nil)
+	req.RemoteAddr = "10.0.0.1:12345"
+	w := httptest.NewRecorder()
+	limited.ServeHTTP(w, req)
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("6th request: expected 429, got %d", w.Code)
 	}
 }
