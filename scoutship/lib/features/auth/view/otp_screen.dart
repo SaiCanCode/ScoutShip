@@ -32,6 +32,12 @@ class _OtpScreenState extends State<OtpScreen> {
   final FocusNode _codeFocus = FocusNode();
 
   @override
+  void initState() {
+    super.initState();
+    widget.viewModel.setEmail(widget.email);
+  }
+
+  @override
   void dispose() {
     _codeController.dispose();
     _codeFocus.dispose();

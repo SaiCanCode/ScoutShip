@@ -53,8 +53,8 @@ class OtpViewModel extends ChangeNotifier {
       _error = 'Invalid or expired code. Please try again.';
     } on DioException catch (e) {
       final status = e.response?.statusCode;
-      if (status != null) {
-        _error = 'We could not sign you in. Try again in a moment.';
+      if (status != null && (status == 400 || status == 401)) {
+        _error = 'Invalid or expired code. Please try again.';
       } else if (e.type == DioExceptionType.connectionError ||
           e.type == DioExceptionType.connectionTimeout) {
         _error = 'Cannot reach the server. Check your connection and try again.';
